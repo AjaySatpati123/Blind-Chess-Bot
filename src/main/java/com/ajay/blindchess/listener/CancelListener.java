@@ -2,9 +2,14 @@ package com.ajay.blindchess.listener;
 
 import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
+import com.ajay.blindchess.game.PendingRequestManager;
+import com.ajay.blindchess.game.PendingRequestManager.PendingRequest;
+import com.ajay.blindchess.game.PendingRequestManager.RequestType;
+
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.selections.StringSelectMenu;
+import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
@@ -14,6 +19,10 @@ import java.util.List;
 
 public class CancelListener extends ListenerAdapter {
 
+    // ==========================================================
+    // /cancel
+    // ==========================================================
+
     @Override
     public void onSlashCommandInteraction(
             SlashCommandInteractionEvent event
@@ -22,6 +31,10 @@ public class CancelListener extends ListenerAdapter {
         if (!event.getName().equals("cancel")) {
             return;
         }
+
+        // ======================================================
+        // SERVER ONLY
+        // ======================================================
 
         if (!event.isFromGuild()) {
 
@@ -34,8 +47,11 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
-        String playerId = event.getUser().getId();
-        String channelId = event.getChannel().getId();
+        String playerId =
+                event.getUser().getId();
+
+        String channelId =
+                event.getChannel().getId();
 
         List<GameSession> games =
                 GameManager.getInstance()
@@ -43,6 +59,10 @@ public class CancelListener extends ListenerAdapter {
                                 playerId,
                                 channelId
                         );
+
+        // ======================================================
+        // NO ACTIVE GAMES
+        // ======================================================
 
         if (games.isEmpty()) {
 
@@ -55,23 +75,35 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
+        // ======================================================
+        // ONLY ONE ACTIVE GAME
+        // ======================================================
+
         if (games.size() == 1) {
+
+            GameSession game =
+                    games.getFirst();
 
             sendCancelRequest(
                     event,
-                    games.getFirst(),
+                    game,
                     playerId
             );
 
             return;
         }
 
+        // ======================================================
+        // MULTIPLE ACTIVE GAMES
+        // ======================================================
+
         StringSelectMenu.Builder menu =
                 StringSelectMenu.create(
-                                "cancel-select:" + playerId
+                                "cancel-select:"
+                                        + playerId
                         )
                         .setPlaceholder(
-                                "Choose the game you want to cancel"
+                                "Choose the game"
                         );
 
         int count = 0;
@@ -88,48 +120,81 @@ public class CancelListener extends ListenerAdapter {
                             playerId
                     );
 
+            String colour =
+                    game.isWhite(playerId)
+                            ? "White"
+                            : "Black";
+
+            String description =
+                    colour
+                            + " • Opponent: "
+                            + opponentId;
+
+            if (description.length() > 100) {
+
+                description =
+                        description.substring(
+                                0,
+                                100
+                        );
+            }
+
             menu.addOption(
-                    "Game " + game.getShortGameId(),
+                    "Game "
+                            + game.getShortGameId(),
                     game.getGameId(),
-                    "Opponent: " + opponentId
+                    description
             );
 
             count++;
         }
 
         event.reply(
-                        "❌ Choose the game you want to cancel:"
+                        "❌ Choose the game you want to request cancellation for:"
                 )
                 .addComponents(
-                        ActionRow.of(menu.build())
+                        ActionRow.of(
+                                menu.build()
+                        )
                 )
                 .setEphemeral(true)
                 .queue();
     }
+
+    // ==========================================================
+    // MULTI-GAME SELECTOR
+    // ==========================================================
 
     @Override
     public void onStringSelectInteraction(
             StringSelectInteractionEvent event
     ) {
 
-        String id =
+        String componentId =
                 event.getComponentId();
 
-        if (!id.startsWith("cancel-select:")) {
+        if (!componentId.startsWith(
+                "cancel-select:"
+        )) {
+
             return;
         }
 
         String playerId =
-                id.substring(
+                componentId.substring(
                         "cancel-select:".length()
                 );
+
+        // ======================================================
+        // ONLY SELECTOR OWNER
+        // ======================================================
 
         if (!event.getUser()
                 .getId()
                 .equals(playerId)) {
 
             event.reply(
-                            "This selector belongs to another player."
+                            "❌ This selector belongs to another player."
                     )
                     .setEphemeral(true)
                     .queue();
@@ -138,13 +203,19 @@ public class CancelListener extends ListenerAdapter {
         }
 
         String gameId =
-                event.getValues().getFirst();
+                event.getValues()
+                        .getFirst();
 
         GameSession game =
                 GameManager.getInstance()
                         .getGame(gameId);
 
-        if (game == null || !game.isActive()) {
+        // ======================================================
+        // RE-CHECK GAME
+        // ======================================================
+
+        if (game == null
+                || !game.isActive()) {
 
             event.editMessage(
                             "❌ That game has already finished."
@@ -155,10 +226,35 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
-        if (!game.hasPlayer(playerId)) {
+        // ======================================================
+        // VERIFY PLAYER
+        // ======================================================
+
+        if (!game.hasPlayer(
+                playerId
+        )) {
 
             event.reply(
                             "❌ You are not a player in this game."
+                    )
+                    .setEphemeral(true)
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // VERIFY CHANNEL
+        // ======================================================
+
+        if (!game.getChannelId()
+                .equals(
+                        event.getChannel()
+                                .getId()
+                )) {
+
+            event.reply(
+                            "❌ That game does not belong to this channel."
                     )
                     .setEphemeral(true)
                     .queue();
@@ -172,55 +268,150 @@ public class CancelListener extends ListenerAdapter {
                         playerId
                 );
 
+        // ======================================================
+        // CREATE PENDING CANCEL REQUEST
+        // ======================================================
+
+        PendingRequest request =
+                PendingRequestManager.createIfAbsent(
+                        game.getGameId(),
+                        RequestType.CANCEL,
+                        playerId,
+                        opponentId
+                );
+
+        // ======================================================
+        // CANCEL ALREADY PENDING
+        // ======================================================
+
+        if (request == null) {
+
+            event.editMessage(
+                            "⏳ A cancellation request is already pending for Game **"
+                                    + game.getShortGameId()
+                                    + "**."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // ACKNOWLEDGE SELECTOR
+        // ======================================================
+
         event.editMessage(
                         "✅ Cancellation request sent for Game **"
                                 + game.getShortGameId()
                                 + "**."
                 )
                 .setComponents()
-                .queue();
+                .queue(
+                        ignored -> {
 
-        postCancelRequest(
-                event.getChannel(),
-                game,
-                playerId,
-                opponentId
-        );
+                            postCancelRequest(
+                                    event.getChannel(),
+                                    game,
+                                    request
+                            );
+                        },
+                        error -> {
+
+                            PendingRequestManager.clear(
+                                    game.getGameId(),
+                                    RequestType.CANCEL,
+                                    request.requestId()
+                            );
+                        }
+                );
     }
+
+    // ==========================================================
+    // CANCEL BUTTONS
+    // ==========================================================
 
     @Override
     public void onButtonInteraction(
             ButtonInteractionEvent event
     ) {
 
-        String id =
+        String componentId =
                 event.getComponentId();
 
-        if (!id.startsWith("cancel-accept:")
-                && !id.startsWith("cancel-reject:")) {
+        if (!componentId.startsWith("cancel-accept:")
+                && !componentId.startsWith(
+                "cancel-reject:"
+        )) {
 
             return;
         }
 
+        /*
+         * Format:
+         *
+         * cancel-accept:<requestId>:<gameId>
+         *
+         * cancel-reject:<requestId>:<gameId>
+         */
         String[] parts =
-                id.split(":", 4);
+                componentId.split(
+                        ":",
+                        3
+                );
 
-        if (parts.length != 4) {
+        if (parts.length != 3) {
             return;
         }
 
-        String action = parts[0];
-        String requesterId = parts[1];
-        String opponentId = parts[2];
-        String gameId = parts[3];
+        String action =
+                parts[0];
 
-        // Only opponent can answer
+        String requestId =
+                parts[1];
+
+        String gameId =
+                parts[2];
+
+        // ======================================================
+        // FIND CURRENT REQUEST
+        // ======================================================
+
+        PendingRequest request =
+                PendingRequestManager.get(
+                        gameId,
+                        RequestType.CANCEL
+                );
+
+        // ======================================================
+        // OLD / STALE BUTTON
+        // ======================================================
+
+        if (request == null
+                || !request.requestId()
+                .equals(requestId)) {
+
+            event.editMessage(
+                            "⌛ This cancellation request is no longer active."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // ONLY OPPONENT CAN RESPOND
+        // ======================================================
+
         if (!event.getUser()
                 .getId()
-                .equals(opponentId)) {
+                .equals(
+                        request.opponentId()
+                )) {
 
             event.reply(
-                            "Only the other player can respond to this cancellation request."
+                            "❌ Only the other player can respond to this cancellation request."
                     )
                     .setEphemeral(true)
                     .queue();
@@ -232,7 +423,36 @@ public class CancelListener extends ListenerAdapter {
                 GameManager.getInstance()
                         .getGame(gameId);
 
-        if (game == null || !game.isActive()) {
+        // ======================================================
+        // GAME MISSING
+        // ======================================================
+
+        if (game == null) {
+
+            PendingRequestManager.clear(
+                    gameId,
+                    RequestType.CANCEL,
+                    requestId
+            );
+
+            event.editMessage(
+                            "❌ This game no longer exists."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // GAME ALREADY FINISHED
+        // ======================================================
+
+        if (!game.isActive()) {
+
+            PendingRequestManager.clearForGame(
+                    gameId
+            );
 
             event.editMessage(
                             "❌ This game has already finished."
@@ -243,11 +463,65 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
-        if (action.equals("cancel-reject")) {
+        // ======================================================
+        // VERIFY REQUEST PLAYERS
+        // ======================================================
+
+        if (!game.hasPlayer(
+                request.requesterId()
+        )
+                || !game.hasPlayer(
+                request.opponentId()
+        )) {
+
+            PendingRequestManager.clear(
+                    gameId,
+                    RequestType.CANCEL,
+                    requestId
+            );
+
+            event.editMessage(
+                            "❌ This cancellation request is no longer valid."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // CONSUME REQUEST
+        // ======================================================
+
+        request =
+                PendingRequestManager.consume(
+                        gameId,
+                        RequestType.CANCEL,
+                        requestId
+                );
+
+        if (request == null) {
+
+            event.editMessage(
+                            "⌛ This cancellation request has already been handled."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // DECLINE CANCELLATION
+        // ======================================================
+
+        if (action.equals(
+                "cancel-reject"
+        )) {
 
             event.editMessage(
                             "▶️ <@"
-                                    + opponentId
+                                    + request.opponentId()
                                     + "> declined the cancellation request.\n"
                                     + "Game **"
                                     + game.getShortGameId()
@@ -259,28 +533,44 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
-        // =========================
-        // CANCEL GAME
-        // =========================
+        // ======================================================
+        // ACCEPT CANCELLATION
+        // ======================================================
 
         boolean cancelled;
 
+        /*
+         * MoveService also synchronizes on the
+         * same GameSession object.
+         *
+         * This prevents a move and a cancellation
+         * from changing the game simultaneously.
+         */
         synchronized (game) {
 
-            // Re-check inside the lock
             if (!game.isActive()) {
 
-                cancelled = false;
+                cancelled =
+                        false;
 
             } else {
 
                 game.endGame();
 
-                cancelled = true;
+                cancelled =
+                        true;
             }
         }
 
+        // ======================================================
+        // GAME ENDED FIRST
+        // ======================================================
+
         if (!cancelled) {
+
+            PendingRequestManager.clearForGame(
+                    game.getGameId()
+            );
 
             event.editMessage(
                             "❌ This game has already finished."
@@ -291,26 +581,55 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
-        // Save AFTER releasing game lock
+        // ======================================================
+        // CLEAR ALL PENDING REQUESTS
+        // ======================================================
+
+        /*
+         * This also removes a pending draw request
+         * for this game.
+         */
+        PendingRequestManager.clearForGame(
+                game.getGameId()
+        );
+
+        // ======================================================
+        // SAVE CANCELLED STATE
+        // ======================================================
+
         GameManager.getInstance()
                 .saveNow();
+
+        // ======================================================
+        // RESULT
+        // ======================================================
 
         event.editMessage(
                         "❌ **Game "
                                 + game.getShortGameId()
                                 + " cancelled**\n\n"
-                                + "<@" + requesterId + "> and <@"
-                                + opponentId
+
+                                + "<@"
+                                + request.requesterId()
+                                + "> and <@"
+                                + request.opponentId()
                                 + "> agreed to cancel the game.\n\n"
+
                                 + "**Moves**\n```"
                                 + game.getFormattedMoveHistory()
-                                + "```"
-                                + "\n"
-                                + getRevealHistoryText(game)
+                                + "```\n"
+
+                                + getRevealHistoryText(
+                                game
+                        )
                 )
                 .setComponents()
                 .queue();
     }
+
+    // ==========================================================
+    // SINGLE-GAME CANCEL REQUEST
+    // ==========================================================
 
     private void sendCancelRequest(
             SlashCommandInteractionEvent event,
@@ -324,90 +643,170 @@ public class CancelListener extends ListenerAdapter {
                         playerId
                 );
 
+        PendingRequest request =
+                PendingRequestManager.createIfAbsent(
+                        game.getGameId(),
+                        RequestType.CANCEL,
+                        playerId,
+                        opponentId
+                );
+
+        // ======================================================
+        // ALREADY PENDING
+        // ======================================================
+
+        if (request == null) {
+
+            event.reply(
+                            "⏳ A cancellation request is already pending for Game **"
+                                    + game.getShortGameId()
+                                    + "**."
+                    )
+                    .setEphemeral(true)
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // ACKNOWLEDGE COMMAND
+        // ======================================================
+
         event.reply(
                         "✅ Cancellation request sent for Game **"
                                 + game.getShortGameId()
                                 + "**."
                 )
                 .setEphemeral(true)
-                .queue();
+                .queue(
+                        ignored -> {
 
-        postCancelRequest(
-                event.getChannel(),
-                game,
-                playerId,
-                opponentId
-        );
+                            postCancelRequest(
+                                    event.getChannel(),
+                                    game,
+                                    request
+                            );
+                        },
+                        error -> {
+
+                            PendingRequestManager.clear(
+                                    game.getGameId(),
+                                    RequestType.CANCEL,
+                                    request.requestId()
+                            );
+                        }
+                );
     }
 
+    // ==========================================================
+    // POST PUBLIC CANCEL REQUEST
+    // ==========================================================
+
     private void postCancelRequest(
-            net.dv8tion.jda.api.entities.channel.middleman.MessageChannel channel,
+            MessageChannel channel,
             GameSession game,
-            String requesterId,
-            String opponentId
+            PendingRequest request
     ) {
 
         String acceptId =
                 "cancel-accept:"
-                        + requesterId
-                        + ":"
-                        + opponentId
+                        + request.requestId()
                         + ":"
                         + game.getGameId();
 
         String rejectId =
                 "cancel-reject:"
-                        + requesterId
-                        + ":"
-                        + opponentId
+                        + request.requestId()
                         + ":"
                         + game.getGameId();
 
         channel.sendMessage(
                         "❌ <@"
-                                + requesterId
+                                + request.requesterId()
                                 + "> wants to cancel Game **"
                                 + game.getShortGameId()
                                 + "**.\n\n"
-                                + "<@" + opponentId
+
+                                + "<@"
+                                + request.opponentId()
                                 + ">, do you agree?"
                 )
                 .addComponents(
                         ActionRow.of(
+
                                 Button.danger(
                                         acceptId,
                                         "Accept Cancel"
                                 ),
+
                                 Button.secondary(
                                         rejectId,
                                         "Keep Playing"
                                 )
                         )
                 )
-                .queue();
+                .queue(
+                        ignored -> {
+                            // Successfully posted.
+                        },
+                        error -> {
+
+                            /*
+                             * Posting failed, so allow the
+                             * player to try /cancel again.
+                             */
+                            PendingRequestManager.clear(
+                                    game.getGameId(),
+                                    RequestType.CANCEL,
+                                    request.requestId()
+                            );
+                        }
+                );
     }
+
+    // ==========================================================
+    // GET OPPONENT
+    // ==========================================================
 
     private String getOpponentId(
             GameSession game,
             String playerId
     ) {
 
-        return game.isWhite(playerId)
-                ? game.getBlackPlayerId()
-                : game.getWhitePlayerId();
+        if (game.isWhite(
+                playerId
+        )) {
+
+            return game.getBlackPlayerId();
+        }
+
+        return game.getWhitePlayerId();
     }
+
+    // ==========================================================
+    // BOARD REVEAL HISTORY
+    // ==========================================================
 
     private String getRevealHistoryText(
             GameSession game
     ) {
 
         return "**Board Reveals**\n\n"
-                + "<@" + game.getWhitePlayerId() + ">\n"
+
+                + "<@"
+                + game.getWhitePlayerId()
+                + ">\n"
+
                 + game.getFormattedShowBoardHistory(
                 game.getWhitePlayerId()
         )
+
                 + "\n\n"
-                + "<@" + game.getBlackPlayerId() + ">\n"
+
+                + "<@"
+                + game.getBlackPlayerId()
+                + ">\n"
+
                 + game.getFormattedShowBoardHistory(
                 game.getBlackPlayerId()
         );

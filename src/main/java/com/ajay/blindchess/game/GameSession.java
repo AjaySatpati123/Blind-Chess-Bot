@@ -267,6 +267,16 @@ public class GameSession {
         touch();
     }
 
+    public void abandonGame(
+            String reason
+    ) {
+
+        this.active = false;
+        this.endReason = reason;
+
+        touch();
+    }
+
     public double getWhiteScore() {
         return whiteScore;
     }

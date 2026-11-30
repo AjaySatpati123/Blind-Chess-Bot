@@ -17,6 +17,7 @@ import com.ajay.blindchess.listener.CancelListener;
 import com.ajay.blindchess.listener.DrawListener;
 import com.ajay.blindchess.game.GameManager;
 import net.dv8tion.jda.api.interactions.InteractionContextType;
+import com.ajay.blindchess.game.GameExpiryService;
 
 public class BlindChessBot {
 
@@ -35,10 +36,13 @@ public class BlindChessBot {
         Runtime.getRuntime()
                 .addShutdownHook(
                         new Thread(
-                                () ->
-                                        GameManager
-                                                .getInstance()
-                                                .saveNow()
+                                () -> {
+
+                                    GameExpiryService.stop();
+
+                                    GameManager.getInstance()
+                                            .saveNow();
+                                }
                         )
                 );
 
@@ -59,6 +63,10 @@ public class BlindChessBot {
                 .build();
 
         jda.awaitReady();
+
+        GameExpiryService.start(
+                jda
+        );
 
         jda.updateCommands()
                 .addCommands(

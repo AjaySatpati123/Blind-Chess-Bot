@@ -7,20 +7,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 
 import com.github.bhlangonijr.chesslib.Board;
-import com.github.bhlangonijr.chesslib.move.Move;
-import com.github.bhlangonijr.chesslib.move.MoveList;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 
 public class GamePersistenceService {
@@ -30,77 +28,161 @@ public class GamePersistenceService {
                     GamePersistenceService.class
             );
 
-    private static final Path DATA_DIRECTORY =
+    private static final Path DATA_DIR =
             Path.of("data");
 
     private static final Path GAME_FILE =
-            DATA_DIRECTORY.resolve(
+            DATA_DIR.resolve(
                     "games.json"
             );
 
     private static final Path TEMP_FILE =
-            DATA_DIRECTORY.resolve(
+            DATA_DIR.resolve(
                     "games.tmp.json"
             );
 
-    private final ObjectMapper objectMapper;
+    private static final Path BACKUP_FILE =
+            DATA_DIR.resolve(
+                    "games.json.bak"
+            );
 
-    public GamePersistenceService() {
-
-        objectMapper =
-                new ObjectMapper();
-
-        objectMapper.enable(
-                SerializationFeature.INDENT_OUTPUT
-        );
-    }
+    private final ObjectMapper objectMapper =
+            new ObjectMapper()
+                    .enable(
+                            SerializationFeature.INDENT_OUTPUT
+                    );
 
     // ==========================================================
     // SAVE
     // ==========================================================
 
     public synchronized void save(
-            Collection<GameSession> games
+            List<GameSession> games
     ) {
 
         try {
 
             Files.createDirectories(
-                    DATA_DIRECTORY
+                    DATA_DIR
             );
 
+            // ==================================================
+            // CONVERT LIVE GAMES TO SNAPSHOTS
+            // ==================================================
+
             List<GameSnapshot> snapshots =
-                    games.stream()
-                            .map(GameSnapshot::from)
-                            .toList();
+                    new ArrayList<>();
+
+            for (GameSession game :
+                    games) {
+
+                snapshots.add(
+                        createSnapshot(
+                                game
+                        )
+                );
+            }
+
+            // ==================================================
+            // WRITE TEMP FILE FIRST
+            // ==================================================
 
             objectMapper.writeValue(
                     TEMP_FILE.toFile(),
                     snapshots
             );
 
-            try {
+            // ==================================================
+            // VALIDATE TEMP FILE
+            // ==================================================
 
-                Files.move(
-                        TEMP_FILE,
-                        GAME_FILE,
-                        StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE
-                );
+            /*
+             * We immediately read the file back.
+             *
+             * If serialization somehow produced an unreadable
+             * file, we do NOT touch games.json.
+             */
+            List<GameSnapshot> validation =
+                    readSnapshots(
+                            TEMP_FILE
+                    );
 
-            } catch (IOException atomicMoveFailed) {
+            if (validation.size()
+                    != snapshots.size()) {
 
-                Files.move(
-                        TEMP_FILE,
-                        GAME_FILE,
-                        StandardCopyOption.REPLACE_EXISTING
+                throw new IOException(
+                        "Temporary persistence validation failed. "
+                                + "Expected "
+                                + snapshots.size()
+                                + " games but read "
+                                + validation.size()
+                                + "."
                 );
             }
+
+            // ==================================================
+            // BACKUP CURRENT GOOD PRIMARY FILE
+            // ==================================================
+
+            if (Files.exists(
+                    GAME_FILE
+            )) {
+
+                if (isValidGameFile(
+                        GAME_FILE
+                )) {
+
+                    /*
+                     * COPY rather than MOVE.
+                     *
+                     * If replacing games.json fails afterward,
+                     * the current primary file still exists.
+                     */
+                    Files.copy(
+                            GAME_FILE,
+                            BACKUP_FILE,
+                            StandardCopyOption.REPLACE_EXISTING
+                    );
+
+                } else {
+
+                    /*
+                     * Very important:
+                     *
+                     * Do NOT overwrite a potentially good backup
+                     * with a corrupt primary file.
+                     */
+                    LOGGER.warn(
+                            "Current games.json is invalid. "
+                                    + "Existing backup will be preserved."
+                    );
+                }
+            }
+
+            // ==================================================
+            // REPLACE PRIMARY
+            // ==================================================
+
+            replaceFile(
+                    TEMP_FILE,
+                    GAME_FILE
+            );
 
         } catch (Exception e) {
 
             LOGGER.error(
-                    "Could not save games.",
+                    "Failed to persist game state.",
+                    e
+            );
+
+            /*
+             * Saving failure should be visible to callers.
+             *
+             * Otherwise the bot could continue assuming its
+             * state was persisted when it actually wasn't.
+             */
+            throw new IllegalStateException(
+                    "Could not persist game state.",
                     e
             );
         }
@@ -112,94 +194,395 @@ public class GamePersistenceService {
 
     public synchronized List<GameSession> load() {
 
-        if (!Files.exists(GAME_FILE)) {
+        // ======================================================
+        // FIRST RUN
+        // ======================================================
+
+        if (!Files.exists(
+                GAME_FILE
+        )
+                && !Files.exists(
+                BACKUP_FILE
+        )) {
 
             LOGGER.info(
-                    "No games.json found. Starting with no saved games."
+                    "No saved games found."
             );
 
             return new ArrayList<>();
         }
 
+        // ======================================================
+        // TRY PRIMARY
+        // ======================================================
+
+        if (Files.exists(
+                GAME_FILE
+        )) {
+
+            try {
+
+                List<GameSession> games =
+                        loadFromFile(
+                                GAME_FILE
+                        );
+
+                LOGGER.info(
+                        "Loaded {} games from games.json.",
+                        games.size()
+                );
+
+                return games;
+
+            } catch (Exception primaryError) {
+
+                LOGGER.error(
+                        "games.json is corrupt or invalid. "
+                                + "Attempting backup recovery.",
+                        primaryError
+                );
+            }
+        }
+
+        // ======================================================
+        // TRY BACKUP
+        // ======================================================
+
+        if (Files.exists(
+                BACKUP_FILE
+        )) {
+
+            try {
+
+                List<GameSession> games =
+                        loadFromFile(
+                                BACKUP_FILE
+                        );
+
+                LOGGER.warn(
+                        "Recovered {} games from games.json.bak.",
+                        games.size()
+                );
+
+                // ==============================================
+                // RESTORE BACKUP AS PRIMARY
+                // ==============================================
+
+                restorePrimaryFromBackup();
+
+                LOGGER.info(
+                        "games.json restored from backup."
+                );
+
+                return games;
+
+            } catch (Exception backupError) {
+
+                LOGGER.error(
+                        "Backup file games.json.bak is also invalid.",
+                        backupError
+                );
+            }
+        }
+
+        // ======================================================
+        // DO NOT RETURN EMPTY
+        // ======================================================
+
+        /*
+         * This is the key safety behavior.
+         *
+         * Returning an empty list here could later cause
+         * GameManager.saveNow() to overwrite recoverable data
+         * with [].
+         */
+        throw new IllegalStateException(
+                "Unable to load game persistence. "
+                        + "Both games.json and games.json.bak "
+                        + "are missing, corrupt, or invalid."
+        );
+    }
+
+    // ==========================================================
+    // LOAD ONE FILE
+    // ==========================================================
+
+    private List<GameSession> loadFromFile(
+            Path file
+    ) throws IOException {
+
+        List<GameSnapshot> snapshots =
+                readSnapshots(
+                        file
+                );
+
+        List<GameSession> games =
+                new ArrayList<>();
+
+        for (GameSnapshot snapshot :
+                snapshots) {
+
+            GameSession game =
+                    restoreGame(
+                            snapshot
+                    );
+
+            games.add(
+                    game
+            );
+
+            LOGGER.info(
+                    "Restored game {}",
+                    game.getShortGameId()
+            );
+        }
+
+        return games;
+    }
+
+    // ==========================================================
+    // READ SNAPSHOT FILE
+    // ==========================================================
+
+    private List<GameSnapshot> readSnapshots(
+            Path file
+    ) throws IOException {
+
+        List<GameSnapshot> snapshots =
+                objectMapper.readValue(
+                        file.toFile(),
+                        new TypeReference<
+                                List<GameSnapshot>
+                                >() {
+                        }
+                );
+
+        if (snapshots == null) {
+
+            throw new IOException(
+                    "Persistence file returned null."
+            );
+        }
+
+        return snapshots;
+    }
+
+    // ==========================================================
+    // VALIDATE EXISTING PRIMARY
+    // ==========================================================
+
+    private boolean isValidGameFile(
+            Path file
+    ) {
+
         try {
 
-            List<GameSnapshot> snapshots =
-                    objectMapper.readValue(
-                            GAME_FILE.toFile(),
-                            new TypeReference<>() {
-                            }
-                    );
+            /*
+             * Don't just check whether JSON parses.
+             *
+             * Also rebuild every game so malformed FEN or
+             * move history cannot be considered a good backup.
+             */
+            loadFromFile(
+                    file
+            );
 
-            List<GameSession> games =
-                    new ArrayList<>();
-
-            for (GameSnapshot snapshot : snapshots) {
-
-                try {
-
-                    GameSession game =
-                            restoreGame(snapshot);
-
-                    games.add(game);
-
-                    LOGGER.info(
-                            "Restored game {}",
-                            game.getShortGameId()
-                    );
-
-                } catch (Exception e) {
-
-                    LOGGER.error(
-                            "Could not restore game {}",
-                            snapshot.gameId(),
-                            e
-                    );
-                }
-            }
-
-            return games;
+            return true;
 
         } catch (Exception e) {
 
-            LOGGER.error(
-                    "Could not read games.json.",
+            LOGGER.warn(
+                    "Game persistence file {} failed validation.",
+                    file,
                     e
             );
 
-            return new ArrayList<>();
+            return false;
         }
     }
 
     // ==========================================================
-    // RESTORE ONE GAME
+    // RESTORE BACKUP INTO PRIMARY
+    // ==========================================================
+
+    private void restorePrimaryFromBackup()
+            throws IOException {
+
+        /*
+         * Copy backup into the temp file first so that the
+         * normal atomic replacement strategy is still used.
+         */
+        Files.copy(
+                BACKUP_FILE,
+                TEMP_FILE,
+                StandardCopyOption.REPLACE_EXISTING
+        );
+
+        // Validate before replacing primary
+        loadFromFile(
+                TEMP_FILE
+        );
+
+        replaceFile(
+                TEMP_FILE,
+                GAME_FILE
+        );
+    }
+
+    // ==========================================================
+    // ATOMIC FILE REPLACEMENT
+    // ==========================================================
+
+    private void replaceFile(
+            Path source,
+            Path destination
+    ) throws IOException {
+
+        try {
+
+            Files.move(
+                    source,
+                    destination,
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+            );
+
+        } catch (
+                AtomicMoveNotSupportedException e
+        ) {
+
+            /*
+             * Some filesystems do not support ATOMIC_MOVE.
+             */
+            Files.move(
+                    source,
+                    destination,
+                    StandardCopyOption.REPLACE_EXISTING
+            );
+        }
+    }
+
+    // ==========================================================
+    // GAME -> SNAPSHOT
+    // ==========================================================
+
+    private GameSnapshot createSnapshot(
+            GameSession game
+    ) {
+
+        synchronized (game) {
+
+            return new GameSnapshot(
+
+                    game.getGameId(),
+
+                    game.getChannelId(),
+
+                    game.getWhitePlayerId(),
+
+                    game.getBlackPlayerId(),
+
+                    game.getBoard()
+                            .getFen(),
+
+                    new ArrayList<>(
+                            game.getMoveHistory()
+                    ),
+
+                    game.getWhiteShowBoardCount(),
+
+                    game.getBlackShowBoardCount(),
+
+                    new ArrayList<>(
+                            game.getWhiteShowBoardHistory()
+                    ),
+
+                    new ArrayList<>(
+                            game.getBlackShowBoardHistory()
+                    ),
+
+                    game.isActive(),
+
+                    game.getWhiteScore(),
+
+                    game.getBlackScore(),
+
+                    game.getEndReason(),
+
+                    game.getCreatedAtMillis(),
+
+                    game.getLastActivityMillis()
+            );
+        }
+    }
+
+    // ==========================================================
+    // SNAPSHOT -> GAME
     // ==========================================================
 
     private GameSession restoreGame(
             GameSnapshot snapshot
-    ) {
+    ) throws IOException {
+
+        // ======================================================
+        // REBUILD BOARD BY REPLAYING MOVES
+        // ======================================================
 
         Board board =
-                rebuildBoard(
-                        snapshot.moveHistory()
-                );
+                new Board();
 
-        /*
-         * Verify that replaying the moves produced
-         * exactly the same board that was saved.
-         */
-        if (snapshot.fen() != null
-                && !snapshot.fen().equals(
-                board.getFen()
-        )) {
+        try {
 
-            throw new IllegalStateException(
-                    "Saved FEN does not match replayed moves.\n"
-                            + "Saved: "
-                            + snapshot.fen()
-                            + "\nRestored: "
-                            + board.getFen()
+            for (String san :
+                    snapshot.moveHistory()) {
+
+                boolean success =
+                        board.doMove(
+                                san
+                        );
+
+                if (!success) {
+
+                    throw new IllegalStateException(
+                            "Could not replay SAN move: "
+                                    + san
+                    );
+                }
+            }
+
+        } catch (Exception e) {
+
+            throw new IOException(
+                    "Failed to replay moves for Game "
+                            + snapshot.gameId(),
+                    e
             );
         }
+
+        // ======================================================
+        // VERIFY SAVED FEN
+        // ======================================================
+
+        String reconstructedFen =
+                board.getFen();
+
+        if (!reconstructedFen.equals(
+                snapshot.fen()
+        )) {
+
+            throw new IOException(
+                    "FEN mismatch for Game "
+                            + snapshot.gameId()
+                            + ". Saved: "
+                            + snapshot.fen()
+                            + " | Reconstructed: "
+                            + reconstructedFen
+            );
+        }
+
+        // ======================================================
+        // RECREATE SESSION
+        // ======================================================
 
         return new GameSession(
 
@@ -208,83 +591,38 @@ public class GamePersistenceService {
                 snapshot.channelId(),
 
                 snapshot.whitePlayerId(),
+
                 snapshot.blackPlayerId(),
 
                 board,
 
-                snapshot.moveHistory(),
+                new ArrayList<>(
+                        snapshot.moveHistory()
+                ),
 
                 snapshot.whiteShowBoardCount(),
+
                 snapshot.blackShowBoardCount(),
 
-                snapshot.whiteShowBoardHistory(),
-                snapshot.blackShowBoardHistory(),
+                new ArrayList<>(
+                        snapshot.whiteShowBoardHistory()
+                ),
+
+                new ArrayList<>(
+                        snapshot.blackShowBoardHistory()
+                ),
 
                 snapshot.active(),
 
                 snapshot.whiteScore(),
+
                 snapshot.blackScore(),
 
                 snapshot.endReason(),
 
                 snapshot.createdAtMillis(),
+
                 snapshot.lastActivityMillis()
         );
-    }
-
-    // ==========================================================
-    // REPLAY MOVES
-    // ==========================================================
-
-    private Board rebuildBoard(
-            List<String> moves
-    ) {
-
-        Board board =
-                new Board();
-
-        for (String san : moves) {
-
-            MoveList moveList =
-                    new MoveList(
-                            board.getFen()
-                    );
-
-            moveList.addSanMove(
-                    san,
-                    true,
-                    true
-            );
-
-            Move move =
-                    moveList.get(
-                            moveList.size() - 1
-                    );
-
-            if (!board.legalMoves()
-                    .contains(move)) {
-
-                throw new IllegalStateException(
-                        "Illegal saved move: "
-                                + san
-                );
-            }
-
-            boolean success =
-                    board.doMove(
-                            move,
-                            true
-                    );
-
-            if (!success) {
-
-                throw new IllegalStateException(
-                        "Could not restore move: "
-                                + san
-                );
-            }
-        }
-
-        return board;
     }
 }

@@ -39,3 +39,7 @@ build/
 
 data/games.json
 data/games.tmp.json
+data/games.json.bak
+
+data/games-archive.json
+data/games-archive.tmp.json

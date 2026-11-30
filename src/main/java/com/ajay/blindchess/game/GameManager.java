@@ -109,7 +109,9 @@ public class GameManager {
     public void saveNow() {
 
         persistenceService.save(
-                games.values()
+                new ArrayList<>(
+                        games.values()
+                )
         );
     }
 
@@ -143,5 +145,30 @@ public class GameManager {
                 games.size(),
                 activeCount
         );
+    }
+
+    public void removeGames(
+            List<String> gameIds
+    ) {
+
+        if (gameIds == null
+                || gameIds.isEmpty()) {
+
+            return;
+        }
+
+        for (String gameId :
+                gameIds) {
+
+            games.remove(
+                    gameId
+            );
+        }
+
+        /*
+         * Save only once instead of saving after
+         * every individual removal.
+         */
+        saveNow();
     }
 }

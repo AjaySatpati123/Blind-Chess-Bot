@@ -3,9 +3,14 @@ package com.ajay.blindchess.listener;
 import com.ajay.blindchess.board.FinalBoardService;
 import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
+import com.ajay.blindchess.game.PendingRequestManager;
+import com.ajay.blindchess.game.PendingRequestManager.PendingRequest;
+import com.ajay.blindchess.game.PendingRequestManager.RequestType;
+
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.selections.StringSelectMenu;
+import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
@@ -15,6 +20,10 @@ import java.util.List;
 
 public class DrawListener extends ListenerAdapter {
 
+    // ==========================================================
+    // /draw
+    // ==========================================================
+
     @Override
     public void onSlashCommandInteraction(
             SlashCommandInteractionEvent event
@@ -23,6 +32,10 @@ public class DrawListener extends ListenerAdapter {
         if (!event.getName().equals("draw")) {
             return;
         }
+
+        // ======================================================
+        // SERVER ONLY
+        // ======================================================
 
         if (!event.isFromGuild()) {
 
@@ -48,6 +61,10 @@ public class DrawListener extends ListenerAdapter {
                                 channelId
                         );
 
+        // ======================================================
+        // NO ACTIVE GAMES
+        // ======================================================
+
         if (games.isEmpty()) {
 
             event.reply(
@@ -59,7 +76,10 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        // Only one active game
+        // ======================================================
+        // ONLY ONE ACTIVE GAME
+        // ======================================================
+
         if (games.size() == 1) {
 
             GameSession game =
@@ -74,10 +94,14 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        // Multiple active games
+        // ======================================================
+        // MULTIPLE ACTIVE GAMES
+        // ======================================================
+
         StringSelectMenu.Builder menu =
                 StringSelectMenu.create(
-                                "draw-select:" + playerId
+                                "draw-select:"
+                                        + playerId
                         )
                         .setPlaceholder(
                                 "Choose the game"
@@ -102,13 +126,25 @@ public class DrawListener extends ListenerAdapter {
                             ? "White"
                             : "Black";
 
+            String description =
+                    colour
+                            + " • Opponent: "
+                            + opponentId;
+
+            if (description.length() > 100) {
+
+                description =
+                        description.substring(
+                                0,
+                                100
+                        );
+            }
+
             menu.addOption(
                     "Game "
                             + game.getShortGameId(),
                     game.getGameId(),
-                    colour
-                            + " • Opponent: "
-                            + opponentId
+                    description
             );
 
             count++;
@@ -126,29 +162,40 @@ public class DrawListener extends ListenerAdapter {
                 .queue();
     }
 
+    // ==========================================================
+    // MULTI-GAME SELECTOR
+    // ==========================================================
+
     @Override
     public void onStringSelectInteraction(
             StringSelectInteractionEvent event
     ) {
 
-        String id =
+        String componentId =
                 event.getComponentId();
 
-        if (!id.startsWith("draw-select:")) {
+        if (!componentId.startsWith(
+                "draw-select:"
+        )) {
+
             return;
         }
 
         String playerId =
-                id.substring(
+                componentId.substring(
                         "draw-select:".length()
                 );
+
+        // ======================================================
+        // ONLY SELECTOR OWNER
+        // ======================================================
 
         if (!event.getUser()
                 .getId()
                 .equals(playerId)) {
 
             event.reply(
-                            "This selector belongs to another player."
+                            "❌ This selector belongs to another player."
                     )
                     .setEphemeral(true)
                     .queue();
@@ -157,11 +204,16 @@ public class DrawListener extends ListenerAdapter {
         }
 
         String gameId =
-                event.getValues().getFirst();
+                event.getValues()
+                        .getFirst();
 
         GameSession game =
                 GameManager.getInstance()
                         .getGame(gameId);
+
+        // ======================================================
+        // RE-CHECK GAME
+        // ======================================================
 
         if (game == null
                 || !game.isActive()) {
@@ -175,10 +227,35 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        if (!game.hasPlayer(playerId)) {
+        // ======================================================
+        // VERIFY PLAYER
+        // ======================================================
+
+        if (!game.hasPlayer(
+                playerId
+        )) {
 
             event.reply(
                             "❌ You are not a player in this game."
+                    )
+                    .setEphemeral(true)
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // VERIFY CHANNEL
+        // ======================================================
+
+        if (!game.getChannelId()
+                .equals(
+                        event.getChannel()
+                                .getId()
+                )) {
+
+            event.reply(
+                            "❌ That game does not belong to this channel."
                     )
                     .setEphemeral(true)
                     .queue();
@@ -192,62 +269,156 @@ public class DrawListener extends ListenerAdapter {
                         playerId
                 );
 
+        // ======================================================
+        // CREATE PENDING DRAW REQUEST
+        // ======================================================
+
+        PendingRequest request =
+                PendingRequestManager.createIfAbsent(
+                        game.getGameId(),
+                        RequestType.DRAW,
+                        playerId,
+                        opponentId
+                );
+
+        // ======================================================
+        // DRAW ALREADY PENDING
+        // ======================================================
+
+        if (request == null) {
+
+            event.editMessage(
+                            "⏳ A draw offer is already pending for Game **"
+                                    + game.getShortGameId()
+                                    + "**."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // ACKNOWLEDGE SELECTOR
+        // ======================================================
+
         event.editMessage(
                         "✅ Draw offer sent for Game **"
                                 + game.getShortGameId()
                                 + "**."
                 )
                 .setComponents()
-                .queue();
+                .queue(
+                        ignored -> {
 
-        postDrawOffer(
-                event.getChannel(),
-                game,
-                playerId,
-                opponentId
-        );
+                            postDrawOffer(
+                                    event.getChannel(),
+                                    game,
+                                    request
+                            );
+                        },
+                        error -> {
+
+                            /*
+                             * The interaction failed.
+                             *
+                             * Remove pending state so the player
+                             * can try /draw again.
+                             */
+                            PendingRequestManager.clear(
+                                    game.getGameId(),
+                                    RequestType.DRAW,
+                                    request.requestId()
+                            );
+                        }
+                );
     }
+
+    // ==========================================================
+    // DRAW OFFER BUTTONS
+    // ==========================================================
 
     @Override
     public void onButtonInteraction(
             ButtonInteractionEvent event
     ) {
 
-        String id =
+        String componentId =
                 event.getComponentId();
 
-        if (!id.startsWith("draw-accept:")
-                && !id.startsWith("draw-decline:")) {
+        if (!componentId.startsWith("draw-accept:")
+                && !componentId.startsWith(
+                "draw-decline:"
+        )) {
 
             return;
         }
 
+        /*
+         * Format:
+         *
+         * draw-accept:<requestId>:<gameId>
+         *
+         * draw-decline:<requestId>:<gameId>
+         */
         String[] parts =
-                id.split(":", 4);
+                componentId.split(
+                        ":",
+                        3
+                );
 
-        if (parts.length != 4) {
+        if (parts.length != 3) {
             return;
         }
 
         String action =
                 parts[0];
 
-        String requesterId =
+        String requestId =
                 parts[1];
 
-        String opponentId =
+        String gameId =
                 parts[2];
 
-        String gameId =
-                parts[3];
+        // ======================================================
+        // FIND CURRENT PENDING REQUEST
+        // ======================================================
 
-        // Only opponent can respond
+        PendingRequest request =
+                PendingRequestManager.get(
+                        gameId,
+                        RequestType.DRAW
+                );
+
+        // ======================================================
+        // OLD / STALE BUTTON
+        // ======================================================
+
+        if (request == null
+                || !request.requestId()
+                .equals(requestId)) {
+
+            event.editMessage(
+                            "⌛ This draw offer is no longer active."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // ONLY OPPONENT CAN RESPOND
+        // ======================================================
+
         if (!event.getUser()
                 .getId()
-                .equals(opponentId)) {
+                .equals(
+                        request.opponentId()
+                )) {
 
             event.reply(
-                            "Only the other player can respond to this draw offer."
+                            "❌ Only the other player can respond to this draw offer."
                     )
                     .setEphemeral(true)
                     .queue();
@@ -259,9 +430,36 @@ public class DrawListener extends ListenerAdapter {
                 GameManager.getInstance()
                         .getGame(gameId);
 
-        // Re-check current game state
-        if (game == null
-                || !game.isActive()) {
+        // ======================================================
+        // GAME NO LONGER EXISTS
+        // ======================================================
+
+        if (game == null) {
+
+            PendingRequestManager.clear(
+                    gameId,
+                    RequestType.DRAW,
+                    requestId
+            );
+
+            event.editMessage(
+                            "❌ This game no longer exists."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // GAME ALREADY FINISHED
+        // ======================================================
+
+        if (!game.isActive()) {
+
+            PendingRequestManager.clearForGame(
+                    gameId
+            );
 
             event.editMessage(
                             "❌ This game has already finished."
@@ -272,8 +470,22 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        if (!game.hasPlayer(requesterId)
-                || !game.hasPlayer(opponentId)) {
+        // ======================================================
+        // VERIFY REQUEST PLAYERS
+        // ======================================================
+
+        if (!game.hasPlayer(
+                request.requesterId()
+        )
+                || !game.hasPlayer(
+                request.opponentId()
+        )) {
+
+            PendingRequestManager.clear(
+                    gameId,
+                    RequestType.DRAW,
+                    requestId
+            );
 
             event.editMessage(
                             "❌ This draw offer is no longer valid."
@@ -284,15 +496,45 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        // =========================
-        // DECLINE DRAW
-        // =========================
+        // ======================================================
+        // CONSUME REQUEST
+        // ======================================================
 
-        if (action.equals("draw-decline")) {
+        /*
+         * This atomically removes the pending offer.
+         *
+         * If two clicks somehow arrive simultaneously,
+         * only one can successfully consume it.
+         */
+        request =
+                PendingRequestManager.consume(
+                        gameId,
+                        RequestType.DRAW,
+                        requestId
+                );
+
+        if (request == null) {
+
+            event.editMessage(
+                            "⌛ This draw offer has already been handled."
+                    )
+                    .setComponents()
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // DECLINE DRAW
+        // ======================================================
+
+        if (action.equals(
+                "draw-decline"
+        )) {
 
             event.editMessage(
                             "▶️ <@"
-                                    + opponentId
+                                    + request.opponentId()
                                     + "> declined the draw offer.\n"
                                     + "Game **"
                                     + game.getShortGameId()
@@ -304,18 +546,29 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        // =========================
+        // ======================================================
         // ACCEPT DRAW
-        // =========================
+        // ======================================================
 
         boolean drawAccepted;
 
+        /*
+         * MoveService also synchronizes on the same
+         * GameSession object.
+         *
+         * This prevents:
+         *
+         * move + draw acceptance
+         *
+         * from modifying the game simultaneously.
+         */
         synchronized (game) {
 
-            // Re-check INSIDE the lock
+            // Re-check inside the lock
             if (!game.isActive()) {
 
-                drawAccepted = false;
+                drawAccepted =
+                        false;
 
             } else {
 
@@ -325,11 +578,20 @@ public class DrawListener extends ListenerAdapter {
                         "Draw Agreement"
                 );
 
-                drawAccepted = true;
+                drawAccepted =
+                        true;
             }
         }
 
+        // ======================================================
+        // GAME ENDED BEFORE DRAW WAS ACCEPTED
+        // ======================================================
+
         if (!drawAccepted) {
+
+            PendingRequestManager.clearForGame(
+                    game.getGameId()
+            );
 
             event.editMessage(
                             "❌ This game has already finished."
@@ -340,31 +602,72 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        // Save AFTER releasing the game lock
+        // ======================================================
+        // REMOVE ALL PENDING REQUESTS FOR FINISHED GAME
+        // ======================================================
+
+        /*
+         * This also removes a pending cancellation
+         * request if one exists.
+         */
+        PendingRequestManager.clearForGame(
+                game.getGameId()
+        );
+
+        // ======================================================
+        // PERSIST FINISHED GAME
+        // ======================================================
+
+        /*
+         * Save OUTSIDE synchronized(game).
+         */
         GameManager.getInstance()
                 .saveNow();
+
+        // ======================================================
+        // DRAW RESULT
+        // ======================================================
 
         event.editMessage(
                         "🤝 **Game "
                                 + game.getShortGameId()
                                 + " — Draw Agreed**\n\n"
-                                + getResultText(game)
+
+                                + getResultText(
+                                game
+                        )
+
                                 + "\n\n"
+
                                 + "**Moves**\n```"
                                 + game.getFormattedMoveHistory()
                                 + "```\n"
-                                + getRevealHistoryText(game)
+
+                                + getRevealHistoryText(
+                                game
+                        )
                 )
                 .setComponents()
-                .queue(ignored -> {
+                .queue(
+                        ignored -> {
 
-                    FinalBoardService.sendFinalBoard(
-                            event.getChannel(),
-                            event.getGuild(),
-                            game
-                    );
-                });
+                            // ==================================
+                            // FINAL BOARD
+                            // ==================================
+
+                            FinalBoardService.sendFinalBoard(
+                                    event.getChannel(),
+                                    event.getGuild(),
+                                    game
+                            );
+                        }
+                );
     }
+
+    // ==========================================================
+    // SEND DRAW OFFER
+    // SINGLE-GAME VERSION
+    // ==========================================================
 
     private void sendDrawOffer(
             SlashCommandInteractionEvent event,
@@ -378,79 +681,156 @@ public class DrawListener extends ListenerAdapter {
                         playerId
                 );
 
+        PendingRequest request =
+                PendingRequestManager.createIfAbsent(
+                        game.getGameId(),
+                        RequestType.DRAW,
+                        playerId,
+                        opponentId
+                );
+
+        // ======================================================
+        // DRAW ALREADY PENDING
+        // ======================================================
+
+        if (request == null) {
+
+            event.reply(
+                            "⏳ A draw offer is already pending for Game **"
+                                    + game.getShortGameId()
+                                    + "**."
+                    )
+                    .setEphemeral(true)
+                    .queue();
+
+            return;
+        }
+
+        // ======================================================
+        // ACKNOWLEDGE SLASH COMMAND
+        // ======================================================
+
         event.reply(
                         "✅ Draw offer sent for Game **"
                                 + game.getShortGameId()
                                 + "**."
                 )
                 .setEphemeral(true)
-                .queue();
+                .queue(
+                        ignored -> {
 
-        postDrawOffer(
-                event.getChannel(),
-                game,
-                playerId,
-                opponentId
-        );
+                            postDrawOffer(
+                                    event.getChannel(),
+                                    game,
+                                    request
+                            );
+                        },
+                        error -> {
+
+                            /*
+                             * Reply failed.
+                             *
+                             * Don't leave the game stuck with
+                             * a pending draw request.
+                             */
+                            PendingRequestManager.clear(
+                                    game.getGameId(),
+                                    RequestType.DRAW,
+                                    request.requestId()
+                            );
+                        }
+                );
     }
 
+    // ==========================================================
+    // POST PUBLIC DRAW OFFER
+    // ==========================================================
+
     private void postDrawOffer(
-            net.dv8tion.jda.api.entities.channel.middleman.MessageChannel channel,
+            MessageChannel channel,
             GameSession game,
-            String requesterId,
-            String opponentId
+            PendingRequest request
     ) {
 
         String acceptId =
                 "draw-accept:"
-                        + requesterId
-                        + ":"
-                        + opponentId
+                        + request.requestId()
                         + ":"
                         + game.getGameId();
 
         String declineId =
                 "draw-decline:"
-                        + requesterId
-                        + ":"
-                        + opponentId
+                        + request.requestId()
                         + ":"
                         + game.getGameId();
 
         channel.sendMessage(
                         "🤝 <@"
-                                + requesterId
+                                + request.requesterId()
                                 + "> offered a draw in Game **"
                                 + game.getShortGameId()
                                 + "**.\n\n"
+
                                 + "<@"
-                                + opponentId
+                                + request.opponentId()
                                 + ">, do you accept?"
                 )
                 .addComponents(
                         ActionRow.of(
+
                                 Button.success(
                                         acceptId,
                                         "Accept Draw"
                                 ),
+
                                 Button.secondary(
                                         declineId,
                                         "Decline Draw"
                                 )
                         )
                 )
-                .queue();
+                .queue(
+                        ignored -> {
+                            // Draw offer posted successfully.
+                        },
+                        error -> {
+
+                            /*
+                             * Discord failed to post the buttons.
+                             *
+                             * Clear pending state.
+                             */
+                            PendingRequestManager.clear(
+                                    game.getGameId(),
+                                    RequestType.DRAW,
+                                    request.requestId()
+                            );
+                        }
+                );
     }
+
+    // ==========================================================
+    // GET OPPONENT
+    // ==========================================================
 
     private String getOpponentId(
             GameSession game,
             String playerId
     ) {
 
-        return game.isWhite(playerId)
-                ? game.getBlackPlayerId()
-                : game.getWhitePlayerId();
+        if (game.isWhite(
+                playerId
+        )) {
+
+            return game.getBlackPlayerId();
+        }
+
+        return game.getWhitePlayerId();
     }
+
+    // ==========================================================
+    // RESULT TEXT
+    // ==========================================================
 
     private String getResultText(
             GameSession game
@@ -462,7 +842,9 @@ public class DrawListener extends ListenerAdapter {
                 + formatScore(
                 game.getWhiteScore()
         )
+
                 + "\n"
+
                 + "<@"
                 + game.getBlackPlayerId()
                 + "> : "
@@ -471,25 +853,38 @@ public class DrawListener extends ListenerAdapter {
         );
     }
 
+    // ==========================================================
+    // BOARD REVEAL HISTORY
+    // ==========================================================
+
     private String getRevealHistoryText(
             GameSession game
     ) {
 
         return "**Board Reveals**\n\n"
+
                 + "<@"
                 + game.getWhitePlayerId()
                 + ">\n"
+
                 + game.getFormattedShowBoardHistory(
                 game.getWhitePlayerId()
         )
+
                 + "\n\n"
+
                 + "<@"
                 + game.getBlackPlayerId()
                 + ">\n"
+
                 + game.getFormattedShowBoardHistory(
                 game.getBlackPlayerId()
         );
     }
+
+    // ==========================================================
+    // SCORE FORMAT
+    // ==========================================================
 
     private String formatScore(
             double score
