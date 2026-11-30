@@ -24,9 +24,7 @@ import java.util.List;
 public class GamePersistenceService {
 
     private static final Logger LOGGER =
-            LoggerFactory.getLogger(
-                    GamePersistenceService.class
-            );
+            LoggerFactory.getLogger(GamePersistenceService.class);
 
     private static final Path DATA_DIR =
             Path.of("data");
@@ -153,8 +151,7 @@ public class GamePersistenceService {
                      * with a corrupt primary file.
                      */
                     LOGGER.warn(
-                            "Current games.json is invalid. "
-                                    + "Existing backup will be preserved."
+                            "Current games.json is invalid. Preserving the existing backup."
                     );
                 }
             }
@@ -205,7 +202,7 @@ public class GamePersistenceService {
                 BACKUP_FILE
         )) {
 
-            LOGGER.info(
+            LOGGER.debug(
                     "No saved games found."
             );
 
@@ -215,6 +212,8 @@ public class GamePersistenceService {
         // ======================================================
         // TRY PRIMARY
         // ======================================================
+
+        Exception primaryFailure = null;
 
         if (Files.exists(
                 GAME_FILE
@@ -227,7 +226,7 @@ public class GamePersistenceService {
                                 GAME_FILE
                         );
 
-                LOGGER.info(
+                LOGGER.debug(
                         "Loaded {} games from games.json.",
                         games.size()
                 );
@@ -236,10 +235,9 @@ public class GamePersistenceService {
 
             } catch (Exception primaryError) {
 
-                LOGGER.error(
-                        "games.json is corrupt or invalid. "
-                                + "Attempting backup recovery.",
-                        primaryError
+                primaryFailure = primaryError;
+                LOGGER.warn(
+                        "Primary game persistence file is invalid. Attempting backup recovery."
                 );
             }
         }
@@ -259,11 +257,6 @@ public class GamePersistenceService {
                                 BACKUP_FILE
                         );
 
-                LOGGER.warn(
-                        "Recovered {} games from games.json.bak.",
-                        games.size()
-                );
-
                 // ==============================================
                 // RESTORE BACKUP AS PRIMARY
                 // ==============================================
@@ -271,7 +264,8 @@ public class GamePersistenceService {
                 restorePrimaryFromBackup();
 
                 LOGGER.info(
-                        "games.json restored from backup."
+                        "Recovered {} games from backup and restored games.json.",
+                        games.size()
                 );
 
                 return games;
@@ -279,10 +273,15 @@ public class GamePersistenceService {
             } catch (Exception backupError) {
 
                 LOGGER.error(
-                        "Backup file games.json.bak is also invalid.",
+                        "Failed to recover game persistence from games.json.bak.",
                         backupError
                 );
             }
+        } else if (primaryFailure != null) {
+            LOGGER.error(
+                    "Failed to load games.json and no backup is available.",
+                    primaryFailure
+            );
         }
 
         // ======================================================
@@ -331,9 +330,10 @@ public class GamePersistenceService {
                     game
             );
 
-            LOGGER.info(
-                    "Restored game {}",
-                    game.getShortGameId()
+            LOGGER.debug(
+                    "Restored Game {} from {}.",
+                    game.getShortGameId(),
+                    file
             );
         }
 
@@ -391,7 +391,7 @@ public class GamePersistenceService {
 
         } catch (Exception e) {
 
-            LOGGER.warn(
+            LOGGER.debug(
                     "Game persistence file {} failed validation.",
                     file,
                     e
@@ -454,6 +454,11 @@ public class GamePersistenceService {
             /*
              * Some filesystems do not support ATOMIC_MOVE.
              */
+            LOGGER.warn(
+                    "Atomic replacement is unavailable for {}. Falling back to a regular move.",
+                    destination
+            );
+
             Files.move(
                     source,
                     destination,

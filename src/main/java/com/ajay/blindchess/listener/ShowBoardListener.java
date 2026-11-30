@@ -13,10 +13,16 @@ import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionE
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.utils.FileUpload;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 public class ShowBoardListener extends ListenerAdapter {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(ShowBoardListener.class);
 
     // ==========================================================
     // /showboard
@@ -349,9 +355,10 @@ public class ShowBoardListener extends ListenerAdapter {
                                         },
                                         error -> {
 
-                                            System.err.println(
-                                                    "Failed to display /showboard image: "
-                                                            + error.getMessage()
+                                            LOGGER.error(
+                                                    "Failed to display the /showboard image for Game {}.",
+                                                    game.getShortGameId(),
+                                                    error
                                             );
                                         }
                                 );
@@ -369,7 +376,11 @@ public class ShowBoardListener extends ListenerAdapter {
 
                     } catch (Exception e) {
 
-                        e.printStackTrace();
+                        LOGGER.error(
+                                "Failed to render the /showboard image for Game {}.",
+                                game.getShortGameId(),
+                                e
+                        );
 
                         hook.editOriginal(
                                         "❌ Failed to render the board for Game **"
@@ -476,9 +487,10 @@ public class ShowBoardListener extends ListenerAdapter {
                                         },
                                         error -> {
 
-                                            System.err.println(
-                                                    "Failed to display selected /showboard image: "
-                                                            + error.getMessage()
+                                            LOGGER.error(
+                                                    "Failed to display the selected /showboard image for Game {}.",
+                                                    game.getShortGameId(),
+                                                    error
                                             );
                                         }
                                 );
@@ -496,7 +508,11 @@ public class ShowBoardListener extends ListenerAdapter {
 
                     } catch (Exception e) {
 
-                        e.printStackTrace();
+                        LOGGER.error(
+                                "Failed to render the selected /showboard image for Game {}.",
+                                game.getShortGameId(),
+                                e
+                        );
 
                         hook.editOriginal(
                                         "❌ Failed to render the board for Game **"

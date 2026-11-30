@@ -11,10 +11,16 @@ import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.utils.FileUpload;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class ColorButtonListener extends ListenerAdapter {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(ColorButtonListener.class);
 
     @Override
     public void onButtonInteraction(
@@ -187,9 +193,10 @@ public class ColorButtonListener extends ListenerAdapter {
                                 extraMessage
                         ),
                         error ->
-                                System.err.println(
-                                        "Failed to acknowledge colour interaction: "
-                                                + error.getMessage()
+                                LOGGER.error(
+                                        "Failed to acknowledge colour interaction in channel {}.",
+                                        event.getChannel().getId(),
+                                        error
                                 )
                 );
     }
@@ -228,9 +235,10 @@ public class ColorButtonListener extends ListenerAdapter {
                                 extraMessage
                         ),
                         error ->
-                                System.err.println(
-                                        "Failed to clear colour buttons: "
-                                                + error.getMessage()
+                                LOGGER.error(
+                                        "Failed to clear colour buttons in channel {}.",
+                                        event.getChannel().getId(),
+                                        error
                                 )
                 );
     }
@@ -266,6 +274,14 @@ public class ColorButtonListener extends ListenerAdapter {
                 .addGame(
                         gameSession
                 );
+
+        LOGGER.info(
+                "Game {} created between {} (White) and {} (Black) in channel {}.",
+                gameSession.getShortGameId(),
+                whitePlayerId,
+                blackPlayerId,
+                channelId
+        );
 
         // ======================================================
         // RETRIEVE PLAYER NAMES ASYNCHRONOUSLY
@@ -304,9 +320,10 @@ public class ColorButtonListener extends ListenerAdapter {
                 )
                 .exceptionally(error -> {
 
-                    System.err.println(
-                            "Failed while preparing game board: "
-                                    + error.getMessage()
+                    LOGGER.warn(
+                            "Failed to prepare the starting board for Game {}. Retrying with fallback player names.",
+                            gameSession.getShortGameId(),
+                            error
                     );
 
                     /*
@@ -423,31 +440,24 @@ public class ColorButtonListener extends ListenerAdapter {
                     )
                     .setComponents()
                     .queue(
-                            ignored -> {
-
-                                System.out.println(
-                                        "Game created: "
-                                                + gameSession.getShortGameId()
-                                                + " | White: "
-                                                + whitePlayerId
-                                                + " | Black: "
-                                                + blackPlayerId
-                                                + " | Channel: "
-                                                + gameSession.getChannelId()
-                                );
-                            },
-                            error -> {
-
-                                System.err.println(
-                                        "Failed to send starting board: "
-                                                + error.getMessage()
-                                );
-                            }
+                            ignored -> LOGGER.debug(
+                                    "Sent starting board for Game {}.",
+                                    gameSession.getShortGameId()
+                            ),
+                            error -> LOGGER.warn(
+                                    "Failed to send starting board for Game {}.",
+                                    gameSession.getShortGameId(),
+                                    error
+                            )
                     );
 
         } catch (Exception e) {
 
-            e.printStackTrace();
+            LOGGER.error(
+                    "Failed to render starting board for Game {}.",
+                    gameSession.getShortGameId(),
+                    e
+            );
 
             /*
              * Board rendering failed, but the game itself exists.

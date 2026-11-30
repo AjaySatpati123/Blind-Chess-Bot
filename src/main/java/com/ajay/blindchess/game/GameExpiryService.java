@@ -18,9 +18,7 @@ import java.util.concurrent.TimeUnit;
 public final class GameExpiryService {
 
     private static final Logger LOGGER =
-            LoggerFactory.getLogger(
-                    GameExpiryService.class
-            );
+            LoggerFactory.getLogger(GameExpiryService.class);
 
     // ==========================================================
     // DEFAULT SETTINGS
@@ -93,8 +91,11 @@ public final class GameExpiryService {
                     );
 
                     // Archive old completed games
-                    GameArchiveService
-                            .cleanupOldCompletedGames();
+                    try {
+                        GameArchiveService.cleanupOldCompletedGames();
+                    } catch (Exception e) {
+                        LOGGER.error("Failed during scheduled game archival.", e);
+                    }
                 },
                 1,
                 CHECK_INTERVAL_MINUTES,
@@ -274,7 +275,8 @@ public final class GameExpiryService {
             LOGGER.warn(
                     "Could not find channel {} for expired Game {}.",
                     game.getChannelId(),
-                    game.getShortGameId()
+                    game.getShortGameId(),
+                    e
             );
 
             return;
@@ -315,9 +317,9 @@ public final class GameExpiryService {
                         },
                         error ->
                                 LOGGER.warn(
-                                        "Could not send expiry message for Game {}: {}",
+                                        "Failed to send expiry notification for Game {}.",
                                         game.getShortGameId(),
-                                        error.getMessage()
+                                        error
                                 )
                 );
     }
@@ -349,7 +351,8 @@ public final class GameExpiryService {
             if (hours <= 0) {
 
                 LOGGER.warn(
-                        "BLIND_CHESS_GAME_TIMEOUT_HOURS must be greater than 0. Using default."
+                        "BLIND_CHESS_GAME_TIMEOUT_HOURS must be greater than 0. Using {} hours.",
+                        DEFAULT_TIMEOUT_HOURS
                 );
 
                 return DEFAULT_TIMEOUT_HOURS;
@@ -360,8 +363,8 @@ public final class GameExpiryService {
         } catch (NumberFormatException e) {
 
             LOGGER.warn(
-                    "Invalid BLIND_CHESS_GAME_TIMEOUT_HOURS '{}'. Using default.",
-                    configured
+                    "Invalid BLIND_CHESS_GAME_TIMEOUT_HOURS. Using {} hours.",
+                    DEFAULT_TIMEOUT_HOURS
             );
 
             return DEFAULT_TIMEOUT_HOURS;

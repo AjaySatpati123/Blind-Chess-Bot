@@ -13,9 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class GameManager {
 
     private static final Logger LOGGER =
-            LoggerFactory.getLogger(
-                    GameManager.class
-            );
+            LoggerFactory.getLogger(GameManager.class);
 
     private static final GameManager INSTANCE =
             new GameManager();

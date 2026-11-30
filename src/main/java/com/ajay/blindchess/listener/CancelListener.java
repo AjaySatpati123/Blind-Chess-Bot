@@ -15,9 +15,15 @@ import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.List;
 
 public class CancelListener extends ListenerAdapter {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(CancelListener.class);
 
     // ==========================================================
     // /cancel
@@ -322,6 +328,11 @@ public class CancelListener extends ListenerAdapter {
                                     game.getGameId(),
                                     RequestType.CANCEL,
                                     request.requestId()
+                            );
+                            LOGGER.warn(
+                                    "Failed to acknowledge the cancellation request for Game {}.",
+                                    game.getShortGameId(),
+                                    error
                             );
                         }
                 );
@@ -694,6 +705,11 @@ public class CancelListener extends ListenerAdapter {
                                     RequestType.CANCEL,
                                     request.requestId()
                             );
+                            LOGGER.warn(
+                                    "Failed to acknowledge the cancellation game selection for Game {}.",
+                                    game.getShortGameId(),
+                                    error
+                            );
                         }
                 );
     }
@@ -759,6 +775,11 @@ public class CancelListener extends ListenerAdapter {
                                     game.getGameId(),
                                     RequestType.CANCEL,
                                     request.requestId()
+                            );
+                            LOGGER.warn(
+                                    "Failed to post the cancellation request for Game {}.",
+                                    game.getShortGameId(),
+                                    error
                             );
                         }
                 );

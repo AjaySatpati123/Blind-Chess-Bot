@@ -19,7 +19,13 @@ import com.ajay.blindchess.game.GameManager;
 import net.dv8tion.jda.api.interactions.InteractionContextType;
 import com.ajay.blindchess.game.GameExpiryService;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 public class BlindChessBot {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(BlindChessBot.class);
 
     public static void main(String[] args) throws InterruptedException {
 
@@ -37,6 +43,8 @@ public class BlindChessBot {
                 .addShutdownHook(
                         new Thread(
                                 () -> {
+
+                                    LOGGER.info("Blind Chess Bot is shutting down.");
 
                                     GameExpiryService.stop();
 
@@ -117,8 +125,11 @@ public class BlindChessBot {
                                         InteractionContextType.GUILD
                                 )
                 )
-                .queue();
+                .queue(
+                        null,
+                        error -> LOGGER.error("Failed to register Discord commands.", error)
+                );
 
-        System.out.println("Blind Chess Bot is online!");
+        LOGGER.info("Blind Chess Bot is online.");
     }
 }

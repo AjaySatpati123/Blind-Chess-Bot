@@ -8,9 +8,15 @@ import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.utils.FileUpload;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.concurrent.CompletableFuture;
 
 public final class FinalBoardService {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(FinalBoardService.class);
 
     private FinalBoardService() {
     }
@@ -207,15 +213,11 @@ public final class FinalBoardService {
                                  * There isn't much we can do here
                                  * if Discord itself rejects the
                                  * final message.
-                                 *
-                                 * Proper SLF4J logging will be
-                                 * added in the logging cleanup.
                                  */
-                                System.err.println(
-                                        "Failed to send final board for Game "
-                                                + game.getShortGameId()
-                                                + ": "
-                                                + error.getMessage()
+                                LOGGER.error(
+                                        "Failed to send final board for Game {}.",
+                                        game.getShortGameId(),
+                                        error
                                 );
                             }
                     );
@@ -236,11 +238,10 @@ public final class FinalBoardService {
                     )
                     .queue();
 
-            System.err.println(
-                    "Failed to render final board for Game "
-                            + game.getShortGameId()
-                            + ": "
-                            + e.getMessage()
+            LOGGER.error(
+                    "Failed to render final board for Game {}.",
+                    game.getShortGameId(),
+                    e
             );
         }
     }

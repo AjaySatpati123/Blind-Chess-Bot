@@ -26,9 +26,7 @@ import java.util.Map;
 public final class GameArchiveService {
 
     private static final Logger LOGGER =
-            LoggerFactory.getLogger(
-                    GameArchiveService.class
-            );
+            LoggerFactory.getLogger(GameArchiveService.class);
 
     private static final long DEFAULT_RETENTION_DAYS =
             30;

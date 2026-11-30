@@ -16,9 +16,15 @@ import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.List;
 
 public class DrawListener extends ListenerAdapter {
+
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(DrawListener.class);
 
     // ==========================================================
     // /draw
@@ -329,6 +335,11 @@ public class DrawListener extends ListenerAdapter {
                                     game.getGameId(),
                                     RequestType.DRAW,
                                     request.requestId()
+                            );
+                            LOGGER.warn(
+                                    "Failed to acknowledge the draw offer for Game {}.",
+                                    game.getShortGameId(),
+                                    error
                             );
                         }
                 );
@@ -738,6 +749,11 @@ public class DrawListener extends ListenerAdapter {
                                     RequestType.DRAW,
                                     request.requestId()
                             );
+                            LOGGER.warn(
+                                    "Failed to acknowledge the draw game selection for Game {}.",
+                                    game.getShortGameId(),
+                                    error
+                            );
                         }
                 );
     }
@@ -804,6 +820,11 @@ public class DrawListener extends ListenerAdapter {
                                     game.getGameId(),
                                     RequestType.DRAW,
                                     request.requestId()
+                            );
+                            LOGGER.warn(
+                                    "Failed to post the draw offer for Game {}.",
+                                    game.getShortGameId(),
+                                    error
                             );
                         }
                 );
