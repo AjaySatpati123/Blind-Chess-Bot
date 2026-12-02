@@ -1,14 +1,16 @@
 package com.ajay.blindchess.listener;
 
+import com.ajay.blindchess.board.FinalBoardService;
 import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
+import com.ajay.blindchess.game.PendingRequestManager;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
-import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.InteractionHook;
 
 import java.util.List;
 
@@ -68,49 +70,10 @@ public class ResignListener extends ListenerAdapter {
         }
 
         // Multiple games
-        StringSelectMenu.Builder menu =
-                StringSelectMenu.create(
-                                "resign-select:" + playerId
-                        )
-                        .setPlaceholder(
-                                "Choose the game you want to resign"
-                        );
-
-        int count = 0;
-
-        for (GameSession game : games) {
-
-            if (count >= 25) {
-                break;
-            }
-
-            String opponentId =
-                    game.isWhite(playerId)
-                            ? game.getBlackPlayerId()
-                            : game.getWhitePlayerId();
-
-            String colour =
-                    game.isWhite(playerId)
-                            ? "White"
-                            : "Black";
-
-            menu.addOption(
-                    "Game " + game.getShortGameId(),
-                    game.getGameId(),
-                    colour + " • Opponent: " + opponentId
-            );
-
-            count++;
-        }
-
         event.reply(
                         "🏳️ Choose the game you want to resign:"
                 )
-                .addComponents(
-                        ActionRow.of(
-                                menu.build()
-                        )
-                )
+                .addComponents(GameMenus.page(games, playerId, "resign-select:" + playerId, "Choose the game you want to resign", 0))
                 .setEphemeral(true)
                 .queue();
     }
@@ -146,6 +109,9 @@ public class ResignListener extends ListenerAdapter {
 
         String gameId =
                 event.getValues().getFirst();
+        if (GameMenus.navigate(event, playerId, gameId)) {
+            return;
+        }
 
         GameSession game =
                 GameManager.getInstance()
@@ -271,11 +237,7 @@ public class ResignListener extends ListenerAdapter {
             return;
         }
 
-        resignGame(
-                event,
-                game,
-                playerId
-        );
+        GameMessage.deferEdit(event, hook -> resignGame(event, hook, game, playerId));
     }
 
     private void showConfirmation(
@@ -319,6 +281,7 @@ public class ResignListener extends ListenerAdapter {
 
     private void resignGame(
             ButtonInteractionEvent event,
+            InteractionHook hook,
             GameSession game,
             String playerId
     ) {
@@ -356,10 +319,9 @@ public class ResignListener extends ListenerAdapter {
                     resigned = false;
 
                     // Prevent assignment below
-                    event.reply(
+                    hook.editOriginal(
                                     "❌ You are not a player in this game."
                             )
-                            .setEphemeral(true)
                             .queue();
 
                     return;
@@ -371,7 +333,7 @@ public class ResignListener extends ListenerAdapter {
 
         if (!resigned) {
 
-            event.editMessage(
+            hook.editOriginal(
                             "❌ This game has already finished."
                     )
                     .setComponents()
@@ -380,11 +342,13 @@ public class ResignListener extends ListenerAdapter {
             return;
         }
 
+        PendingRequestManager.clearForGame(game.getGameId());
+
         // Persistence outside synchronized block
         GameManager.getInstance()
                 .saveNow();
 
-        event.editMessage(
+        hook.editOriginal(
                         "🏳️ You resigned Game **"
                                 + game.getShortGameId()
                                 + "**."
@@ -392,8 +356,7 @@ public class ResignListener extends ListenerAdapter {
                 .setComponents()
                 .queue();
 
-        event.getChannel()
-                .sendMessage(
+        GameMessage summary = GameMessage.from(
                         "🏳️ **Game "
                                 + game.getShortGameId()
                                 + " — Resignation**\n\n"
@@ -403,8 +366,9 @@ public class ResignListener extends ListenerAdapter {
                                 + game.getFormattedMoveHistory()
                                 + "```\n"
                                 + getRevealHistoryText(game)
-                )
-                .queue();
+        );
+        GameMessage.sendWithFinalBoard(summary.send(event.getChannel()), () ->
+                FinalBoardService.sendFinalBoard(event.getChannel(), event.getGuild(), game));
     }
 
     private String getResultText(

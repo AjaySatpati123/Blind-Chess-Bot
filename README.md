@@ -6,7 +6,7 @@ Play blindfold chess against another person in a Discord server. Send moves as o
 
 1. In a server channel, run `/start` and select an opponent.
 2. Your opponent accepts the challenge and chooses **White**, **Black**, or **Random**. White moves first.
-3. Send one move per message in the same channel, such as `e4`, `Nf3`, `exd5`, `O-O`, or `e8=Q`. When you have multiple active games in that channel, pick the game from the bot's menu.
+3. Send one move per message in the same channel, such as `e4`, `Nf3`, `exd5`, `O-O+`, or `e8=Q`. When you have multiple active games in that channel, pick the game from the bot's menu. Use **Next page** or **Previous page** if the list spans several pages.
 
 | Command | What it does |
 | --- | --- |
@@ -16,7 +16,7 @@ Play blindfold chess against another person in a Discord server. Send moves as o
 | `/resign` | Resign after confirming. Your opponent wins. |
 | `/cancel` | Ask your opponent to end the game by mutual agreement. |
 
-The bot posts the final board after a game ends through play, an accepted draw, or resignation. Moves and commands are available in server channels.
+The bot posts the final board after a game ends through play, an accepted draw, or resignation. If the move and reveal histories exceed Discord's message limit, the bot attaches the full summary as a text file. Moves and commands are available in server channels.
 
 ## Run your own bot
 

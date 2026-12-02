@@ -9,12 +9,12 @@ import com.ajay.blindchess.game.PendingRequestManager.RequestType;
 
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
-import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.InteractionHook;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,66 +104,10 @@ public class DrawListener extends ListenerAdapter {
         // MULTIPLE ACTIVE GAMES
         // ======================================================
 
-        StringSelectMenu.Builder menu =
-                StringSelectMenu.create(
-                                "draw-select:"
-                                        + playerId
-                        )
-                        .setPlaceholder(
-                                "Choose the game"
-                        );
-
-        int count = 0;
-
-        for (GameSession game : games) {
-
-            if (count >= 25) {
-                break;
-            }
-
-            String opponentId =
-                    getOpponentId(
-                            game,
-                            playerId
-                    );
-
-            String colour =
-                    game.isWhite(playerId)
-                            ? "White"
-                            : "Black";
-
-            String description =
-                    colour
-                            + " • Opponent: "
-                            + opponentId;
-
-            if (description.length() > 100) {
-
-                description =
-                        description.substring(
-                                0,
-                                100
-                        );
-            }
-
-            menu.addOption(
-                    "Game "
-                            + game.getShortGameId(),
-                    game.getGameId(),
-                    description
-            );
-
-            count++;
-        }
-
         event.reply(
                         "🤝 Choose the game where you want to offer a draw:"
                 )
-                .addComponents(
-                        ActionRow.of(
-                                menu.build()
-                        )
-                )
+                .addComponents(GameMenus.page(games, playerId, "draw-select:" + playerId, "Choose the game", 0))
                 .setEphemeral(true)
                 .queue();
     }
@@ -212,6 +156,9 @@ public class DrawListener extends ListenerAdapter {
         String gameId =
                 event.getValues()
                         .getFirst();
+        if (GameMenus.navigate(event, playerId, gameId)) {
+            return;
+        }
 
         GameSession game =
                 GameManager.getInstance()
@@ -507,43 +454,24 @@ public class DrawListener extends ListenerAdapter {
             return;
         }
 
-        // ======================================================
-        // CONSUME REQUEST
-        // ======================================================
+        GameMessage.deferEdit(event, hook -> respondToDrawOffer(event, hook, game, request, action));
+    }
 
-        /*
-         * This atomically removes the pending offer.
-         *
-         * If two clicks somehow arrive simultaneously,
-         * only one can successfully consume it.
-         */
-        request =
-                PendingRequestManager.consume(
-                        gameId,
-                        RequestType.DRAW,
-                        requestId
-                );
-
-        if (request == null) {
-
-            event.editMessage(
-                            "⌛ This draw offer has already been handled."
-                    )
-                    .setComponents()
+    private void respondToDrawOffer(
+            ButtonInteractionEvent event, InteractionHook hook, GameSession game, PendingRequest request, String action
+    ) {
+        if (PendingRequestManager.consume(game.getGameId(), RequestType.DRAW, request.requestId()) == null) {
+            hook.sendMessage("⌛ This draw offer has already been handled.")
+                    .setEphemeral(true)
                     .queue();
-
             return;
         }
-
-        // ======================================================
-        // DECLINE DRAW
-        // ======================================================
 
         if (action.equals(
                 "draw-decline"
         )) {
 
-            event.editMessage(
+            hook.editOriginal(
                             "▶️ <@"
                                     + request.opponentId()
                                     + "> declined the draw offer.\n"
@@ -556,10 +484,6 @@ public class DrawListener extends ListenerAdapter {
 
             return;
         }
-
-        // ======================================================
-        // ACCEPT DRAW
-        // ======================================================
 
         boolean drawAccepted;
 
@@ -604,7 +528,7 @@ public class DrawListener extends ListenerAdapter {
                     game.getGameId()
             );
 
-            event.editMessage(
+            hook.editOriginal(
                             "❌ This game has already finished."
                     )
                     .setComponents()
@@ -639,7 +563,7 @@ public class DrawListener extends ListenerAdapter {
         // DRAW RESULT
         // ======================================================
 
-        event.editMessage(
+        GameMessage summary = GameMessage.from(
                         "🤝 **Game "
                                 + game.getShortGameId()
                                 + " — Draw Agreed**\n\n"
@@ -657,22 +581,9 @@ public class DrawListener extends ListenerAdapter {
                                 + getRevealHistoryText(
                                 game
                         )
-                )
-                .setComponents()
-                .queue(
-                        ignored -> {
-
-                            // ==================================
-                            // FINAL BOARD
-                            // ==================================
-
-                            FinalBoardService.sendFinalBoard(
-                                    event.getChannel(),
-                                    event.getGuild(),
-                                    game
-                            );
-                        }
-                );
+        );
+        GameMessage.sendWithFinalBoard(summary.edit(hook), () ->
+                FinalBoardService.sendFinalBoard(event.getChannel(), event.getGuild(), game));
     }
 
     // ==========================================================

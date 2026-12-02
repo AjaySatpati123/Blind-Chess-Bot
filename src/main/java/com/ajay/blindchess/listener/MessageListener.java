@@ -7,10 +7,6 @@ import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
 import com.ajay.blindchess.game.SanUtils;
 
-import com.github.bhlangonijr.chesslib.Side;
-
-import net.dv8tion.jda.api.components.actionrow.ActionRow;
-import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 
@@ -166,34 +162,13 @@ public class MessageListener extends ListenerAdapter {
                         rawMove
                 );
 
-        event.getChannel()
-                .sendMessage(
-                        result.message()
-                )
-                .queue(ignored -> {
-
-                    /*
-                     * MoveService marks the game inactive
-                     * when the move causes:
-                     *
-                     * - Checkmate
-                     * - Stalemate
-                     * - Threefold repetition
-                     * - 50-move rule
-                     * - Insufficient material
-                     *
-                     * In those cases show the final board.
-                     */
-                    if (result.success()
-                            && !game.isActive()) {
-
-                        FinalBoardService.sendFinalBoard(
-                                event.getChannel(),
-                                event.getGuild(),
-                                game
-                        );
-                    }
-                });
+        var response = GameMessage.from(result.message()).send(event.getChannel());
+        if (result.gameFinished()) {
+            GameMessage.sendWithFinalBoard(response, () ->
+                    FinalBoardService.sendFinalBoard(event.getChannel(), event.getGuild(), game));
+        } else {
+            response.queue();
+        }
     }
 
     // ==========================================================
@@ -213,82 +188,6 @@ public class MessageListener extends ListenerAdapter {
                         + ":"
                         + rawMove;
 
-        StringSelectMenu.Builder menu =
-                StringSelectMenu.create(
-                                componentId
-                        )
-                        .setPlaceholder(
-                                "Choose the game for "
-                                        + rawMove
-                        );
-
-        int count = 0;
-
-        for (GameSession game : games) {
-
-            /*
-             * Discord select menus allow
-             * a maximum of 25 options.
-             */
-            if (count >= 25) {
-                break;
-            }
-
-            String colour =
-                    game.isWhite(playerId)
-                            ? "White"
-                            : "Black";
-
-            String opponentId =
-                    game.isWhite(playerId)
-                            ? game.getBlackPlayerId()
-                            : game.getWhitePlayerId();
-
-            boolean yourTurn =
-                    isPlayersTurn(
-                            game,
-                            playerId
-                    );
-
-            String turnText =
-                    yourTurn
-                            ? "Your turn"
-                            : "Opponent's turn";
-
-            String label =
-                    "Game "
-                            + game.getShortGameId()
-                            + " • "
-                            + colour;
-
-            String description =
-                    "Opponent: "
-                            + opponentId
-                            + " • "
-                            + turnText;
-
-            /*
-             * Discord limits select option descriptions.
-             * Keep it safely below the limit.
-             */
-            if (description.length() > 100) {
-
-                description =
-                        description.substring(
-                                0,
-                                100
-                        );
-            }
-
-            menu.addOption(
-                    label,
-                    game.getGameId(),
-                    description
-            );
-
-            count++;
-        }
-
         event.getChannel()
                 .sendMessage(
                         "♟️ You have multiple active games.\n"
@@ -296,35 +195,7 @@ public class MessageListener extends ListenerAdapter {
                                 + rawMove
                                 + "**:"
                 )
-                .addComponents(
-                        ActionRow.of(
-                                menu.build()
-                        )
-                )
+                .addComponents(GameMenus.page(games, playerId, componentId, "Choose the game for " + rawMove, 0))
                 .queue();
-    }
-
-    // ==========================================================
-    // TURN CHECK FOR SELECTOR DISPLAY
-    // ==========================================================
-
-    private boolean isPlayersTurn(
-            GameSession game,
-            String playerId
-    ) {
-
-        if (game.isWhite(playerId)) {
-
-            return game.getSideToMove()
-                    == Side.WHITE;
-        }
-
-        if (game.isBlack(playerId)) {
-
-            return game.getSideToMove()
-                    == Side.BLACK;
-        }
-
-        return false;
     }
 }

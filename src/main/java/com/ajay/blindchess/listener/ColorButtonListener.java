@@ -14,13 +14,17 @@ import net.dv8tion.jda.api.utils.FileUpload;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class ColorButtonListener extends ListenerAdapter {
 
     private static final Logger LOGGER =
             LoggerFactory.getLogger(ColorButtonListener.class);
+
+    private final Set<String> gamesBeingCreated = ConcurrentHashMap.newKeySet();
 
     @Override
     public void onButtonInteraction(
@@ -170,117 +174,67 @@ public class ColorButtonListener extends ListenerAdapter {
             }
         }
 
-        /*
-         * IMPORTANT:
-         *
-         * Discord interactions should be acknowledged
-         * immediately.
-         *
-         * From this point onward we do NOT use:
-         *
-         * .complete()
-         *
-         * for member retrieval.
-         */
-        event.deferEdit()
-                .queue(
-                        hook -> beginGameCreation(
-                                hook,
-                                event,
-                                guild,
-                                whitePlayerId,
-                                blackPlayerId,
-                                extraMessage
-                        ),
-                        error ->
-                                LOGGER.error(
-                                        "Failed to acknowledge colour interaction in channel {}.",
-                                        event.getChannel().getId(),
-                                        error
-                                )
-                );
+        GameSession game = GameSession.fromChallenge(
+                event.getMessageId(), event.getChannel().getId(), whitePlayerId, blackPlayerId
+        );
+        String gameId = game.getGameId();
+        if (!gamesBeingCreated.add(gameId)) {
+            replyAlreadyStarted(event);
+            return;
+        }
+        if (GameManager.getInstance().getGame(gameId) != null) {
+            gamesBeingCreated.remove(gameId);
+            replyAlreadyStarted(event);
+            return;
+        }
+
+        event.deferEdit().queue(
+                hook -> beginGameCreation(hook, guild, game, extraMessage),
+                failure -> {
+                    gamesBeingCreated.remove(gameId);
+                    LOGGER.error("Failed to acknowledge colour interaction in channel {}.", game.getChannelId(), failure);
+                }
+        );
     }
 
-    // ==========================================================
-    // BEGIN GAME CREATION
-    // ==========================================================
+    private void replyAlreadyStarted(ButtonInteractionEvent event) {
+        event.reply("A game is already being started or has already started for this challenge.")
+                .setEphemeral(true)
+                .queue();
+    }
 
-    private void beginGameCreation(
-            InteractionHook hook,
-            ButtonInteractionEvent event,
-            Guild guild,
-            String whitePlayerId,
-            String blackPlayerId,
-            String extraMessage
-    ) {
-
-        /*
-         * Remove the colour buttons immediately.
-         *
-         * This also greatly reduces the chance of the
-         * challenged player clicking another colour while
-         * the board is still being rendered.
-         */
-        hook.editOriginal(
-                        "♟️ Creating Blind Chess game..."
-                )
+    private void beginGameCreation(InteractionHook hook, Guild guild, GameSession game, String extraMessage) {
+        hook.editOriginal("♟️ Creating Blind Chess game...")
                 .setComponents()
-                .queue(
-                        ignored -> createGame(
-                                hook,
-                                event,
-                                guild,
-                                whitePlayerId,
-                                blackPlayerId,
-                                extraMessage
-                        ),
-                        error ->
-                                LOGGER.error(
-                                        "Failed to clear colour buttons in channel {}.",
-                                        event.getChannel().getId(),
-                                        error
-                                )
-                );
+                .queue(ignored -> {
+                    try {
+                        createGame(hook, guild, game, extraMessage);
+                    } catch (RuntimeException failure) {
+                        LOGGER.error("Failed to create Game {}.", game.getShortGameId(), failure);
+                        hook.editOriginal("❌ Could not start the game. Check your active games before trying again.")
+                                .queue();
+                    } finally {
+                        gamesBeingCreated.remove(game.getGameId());
+                    }
+                }, failure -> {
+                    gamesBeingCreated.remove(game.getGameId());
+                    LOGGER.error("Failed to clear colour buttons in channel {}.", game.getChannelId(), failure);
+                });
     }
 
-    // ==========================================================
-    // CREATE GAME
-    // ==========================================================
+    private void createGame(InteractionHook hook, Guild guild, GameSession gameSession, String extraMessage) {
+        if (!GameManager.getInstance().addGame(gameSession)) {
+            return;
+        }
 
-    private void createGame(
-            InteractionHook hook,
-            ButtonInteractionEvent event,
-            Guild guild,
-            String whitePlayerId,
-            String blackPlayerId,
-            String extraMessage
-    ) {
-
-        String channelId =
-                event.getChannel()
-                        .getId();
-
-        GameSession gameSession =
-                new GameSession(
-                        channelId,
-                        whitePlayerId,
-                        blackPlayerId
-                );
-
-        /*
-         * addGame() also persists the game.
-         */
-        GameManager.getInstance()
-                .addGame(
-                        gameSession
-                );
-
+        String whitePlayerId = gameSession.getWhitePlayerId();
+        String blackPlayerId = gameSession.getBlackPlayerId();
         LOGGER.info(
                 "Game {} created between {} (White) and {} (Black) in channel {}.",
                 gameSession.getShortGameId(),
                 whitePlayerId,
                 blackPlayerId,
-                channelId
+                gameSession.getChannelId()
         );
 
         // ======================================================

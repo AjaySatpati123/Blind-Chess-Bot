@@ -9,6 +9,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class SanUtilsTest {
 
     @Test
+    void shouldRecognizeCastlingWithCheckOrMateInChannelMessages() {
+        assertTrue(SanUtils.isPotentialMoveInput("O-O+"));
+        assertTrue(SanUtils.isPotentialMoveInput("0-0-0#"));
+        assertTrue(SanUtils.hasValidSanShape("O-O+"));
+        assertTrue(SanUtils.hasValidSanShape("0-0-0#"));
+        assertEquals(List.of("O-O-O#"), SanUtils.normalizedCandidates("0-0-0#"));
+    }
+
+    @Test
     void shouldNormalizeKnightMove() {
 
         assertEquals(

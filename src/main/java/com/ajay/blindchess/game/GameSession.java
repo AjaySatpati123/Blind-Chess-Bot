@@ -3,6 +3,7 @@ package com.ajay.blindchess.game;
 import com.github.bhlangonijr.chesslib.Board;
 import com.github.bhlangonijr.chesslib.Side;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -25,7 +26,7 @@ public class GameSession {
     private final List<Integer> whiteShowBoardHistory;
     private final List<Integer> blackShowBoardHistory;
 
-    private boolean active;
+    private volatile boolean active;
 
     private double whiteScore;
     private double blackScore;
@@ -44,11 +45,22 @@ public class GameSession {
             String whitePlayerId,
             String blackPlayerId
     ) {
+        this(UUID.randomUUID().toString(), channelId, whitePlayerId, blackPlayerId);
+    }
 
+    public static GameSession fromChallenge(
+            String messageId, String channelId, String whitePlayerId, String blackPlayerId
+    ) {
+        String gameId = UUID.nameUUIDFromBytes(
+                ("discord-challenge:" + messageId).getBytes(StandardCharsets.UTF_8)
+        ).toString();
+        return new GameSession(gameId, channelId, whitePlayerId, blackPlayerId);
+    }
+
+    private GameSession(String gameId, String channelId, String whitePlayerId, String blackPlayerId) {
         long now = System.currentTimeMillis();
 
-        this.gameId =
-                UUID.randomUUID().toString();
+        this.gameId = gameId;
 
         this.channelId = channelId;
 
@@ -163,7 +175,7 @@ public class GameSession {
         return board;
     }
 
-    public Side getSideToMove() {
+    public synchronized Side getSideToMove() {
         return board.getSideToMove();
     }
 
@@ -311,34 +323,37 @@ public class GameSession {
         );
     }
 
-    public void recordShowBoard(
-            String playerId
-    ) {
-
-        int currentPly =
-                moveHistory.size();
-
-        if (isWhite(playerId)) {
-
-            whiteShowBoardCount++;
-
-            whiteShowBoardHistory.add(
-                    currentPly
-            );
-
-        } else if (isBlack(playerId)) {
-
-            blackShowBoardCount++;
-
-            blackShowBoardHistory.add(
-                    currentPly
-            );
-        }
-
-        touch();
+    public synchronized BoardReveal captureBoardReveal() {
+        return active ? new BoardReveal(board.clone(), moveHistory.size()) : null;
     }
 
-    public String getFormattedShowBoardHistory(
+    public record BoardReveal(Board board, int ply) {
+    }
+
+    public synchronized void recordShowBoard(
+            String playerId
+    ) {
+        recordShowBoard(playerId, moveHistory.size());
+    }
+
+    public synchronized int recordShowBoard(String playerId, int ply) {
+        int count;
+        if (isWhite(playerId)) {
+            whiteShowBoardHistory.add(ply);
+            count = ++whiteShowBoardCount;
+        } else if (isBlack(playerId)) {
+            blackShowBoardHistory.add(ply);
+            count = ++blackShowBoardCount;
+        } else {
+            throw new IllegalArgumentException("Board reveals can only be recorded for players.");
+        }
+        if (active) {
+            touch();
+        }
+        return count;
+    }
+
+    public synchronized String getFormattedShowBoardHistory(
             String playerId
     ) {
 

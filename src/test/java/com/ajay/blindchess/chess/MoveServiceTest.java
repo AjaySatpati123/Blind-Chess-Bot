@@ -1,5 +1,6 @@
 package com.ajay.blindchess.chess;
 
+import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
 
 import com.github.bhlangonijr.chesslib.Piece;
@@ -8,6 +9,11 @@ import com.github.bhlangonijr.chesslib.Square;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -30,6 +36,41 @@ class MoveServiceTest {
                         WHITE,
                         BLACK
                 );
+    }
+
+    @Test
+    void shouldReleaseTheGameLockBeforeWaitingToSave() throws Exception {
+        CountDownLatch moveApplied = new CountDownLatch(1);
+        GameSession watchedGame = new GameSession("test-channel", WHITE, BLACK) {
+            @Override
+            public void addMove(String move) {
+                super.addMove(move);
+                moveApplied.countDown();
+            }
+        };
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<MoveResult> move;
+            synchronized (GameManager.getInstance()) {
+                move = workers.submit(() -> MoveService.playMove(watchedGame, WHITE, "e4"));
+                assertTrue(moveApplied.await(5, TimeUnit.SECONDS));
+                var turn = workers.submit(watchedGame::getSideToMove);
+                assertEquals(Side.BLACK, turn.get(5, TimeUnit.SECONDS));
+                assertFalse(move.isDone(), "The move should still be waiting to save");
+            }
+            assertTrue(move.get(5, TimeUnit.SECONDS).success());
+        }
+    }
+
+    @Test
+    void shouldPlayCastlingWithCheck() {
+        game.getBoard().loadFromFen("5k2/8/8/8/8/8/8/4K2R w K - 0 1");
+
+        MoveResult result = MoveService.playMove(game, WHITE, "O-O+");
+
+        assertTrue(result.success(), result.message());
+        assertEquals(Piece.WHITE_KING, game.getBoard().getPiece(Square.G1));
+        assertTrue(game.getBoard().isKingAttacked());
     }
 
     // ==========================================================

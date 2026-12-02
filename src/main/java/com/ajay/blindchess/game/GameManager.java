@@ -6,8 +6,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class GameManager {
@@ -35,16 +37,18 @@ public class GameManager {
         return INSTANCE;
     }
 
-    public void addGame(
+    public synchronized boolean addGame(
             GameSession gameSession
     ) {
-
-        games.put(
-                gameSession.getGameId(),
-                gameSession
-        );
-
-        saveNow();
+        String gameId = gameSession.getGameId();
+        if (games.containsKey(gameId)) {
+            return false;
+        }
+        List<GameSession> snapshot = getAllGames();
+        snapshot.add(gameSession);
+        persistenceService.save(snapshot);
+        games.put(gameId, gameSession);
+        return true;
     }
 
     public GameSession getGame(
@@ -94,30 +98,23 @@ public class GameManager {
     public void removeGame(
             String gameId
     ) {
-
-        games.remove(gameId);
-
-        saveNow();
+        removeGames(List.of(gameId));
     }
 
     // ==========================================================
     // SAVE
     // ==========================================================
 
-    public void saveNow() {
-
-        persistenceService.save(
-                new ArrayList<>(
-                        games.values()
-                )
-        );
+    public synchronized void saveNow() {
+        // Capture membership under the same lock used for additions, removals, and writes.
+        persistenceService.save(getAllGames());
     }
 
     // ==========================================================
     // LOAD
     // ==========================================================
 
-    public void loadFromDisk() {
+    public synchronized void loadFromDisk() {
 
         List<GameSession> restored =
                 persistenceService.load();
@@ -145,7 +142,7 @@ public class GameManager {
         );
     }
 
-    public void removeGames(
+    public synchronized void removeGames(
             List<String> gameIds
     ) {
 
@@ -155,18 +152,10 @@ public class GameManager {
             return;
         }
 
-        for (String gameId :
-                gameIds) {
-
-            games.remove(
-                    gameId
-            );
-        }
-
-        /*
-         * Save only once instead of saving after
-         * every individual removal.
-         */
-        saveNow();
+        Set<String> removedIds = new HashSet<>(gameIds);
+        List<GameSession> snapshot = getAllGames();
+        snapshot.removeIf(game -> removedIds.contains(game.getGameId()));
+        persistenceService.save(snapshot);
+        games.keySet().removeAll(removedIds);
     }
 }

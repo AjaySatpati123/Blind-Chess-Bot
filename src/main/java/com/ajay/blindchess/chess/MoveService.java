@@ -2,7 +2,7 @@ package com.ajay.blindchess.chess;
 
 import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
-
+import com.ajay.blindchess.game.PendingRequestManager;
 import com.ajay.blindchess.game.SanUtils;
 import com.github.bhlangonijr.chesslib.Board;
 import com.github.bhlangonijr.chesslib.Side;
@@ -18,7 +18,18 @@ public class MoveService {
             String playerId,
             String san
     ) {
+        MoveResult result = applyMove(game, playerId, san);
+        if (result.success()) {
+            if (result.gameFinished()) {
+                PendingRequestManager.clearForGame(game.getGameId());
+            }
+            // Persistence takes game locks while building snapshots.
+            GameManager.getInstance().saveNow();
+        }
+        return result;
+    }
 
+    private static MoveResult applyMove(GameSession game, String playerId, String san) {
         synchronized (game) {
 
             // ==================================================
@@ -231,9 +242,8 @@ public class MoveService {
                     );
                 }
 
-                saveGames();
-
                 return new MoveResult(
+                        true,
                         true,
                         "♟️ **"
                                 + acceptedSan
@@ -272,9 +282,8 @@ public class MoveService {
                         "Stalemate"
                 );
 
-                saveGames();
-
                 return new MoveResult(
+                        true,
                         true,
                         "♟️ **"
                                 + acceptedSan
@@ -313,9 +322,8 @@ public class MoveService {
                         "Threefold Repetition"
                 );
 
-                saveGames();
-
                 return new MoveResult(
+                        true,
                         true,
                         "♟️ **"
                                 + acceptedSan
@@ -362,9 +370,8 @@ public class MoveService {
                         "50-Move Rule"
                 );
 
-                saveGames();
-
                 return new MoveResult(
+                        true,
                         true,
                         "♟️ **"
                                 + acceptedSan
@@ -403,9 +410,8 @@ public class MoveService {
                         "Insufficient Material"
                 );
 
-                saveGames();
-
                 return new MoveResult(
+                        true,
                         true,
                         "♟️ **"
                                 + acceptedSan
@@ -468,12 +474,6 @@ public class MoveService {
             }
 
             // ==================================================
-            // SAVE SUCCESSFUL MOVE
-            // ==================================================
-
-            saveGames();
-
-            // ==================================================
             // RESPONSE
             // ==================================================
 
@@ -491,16 +491,6 @@ public class MoveService {
                             + " to move."
             );
         }
-    }
-
-    // ==========================================================
-    // SAVE GAME STATE
-    // ==========================================================
-
-    private static void saveGames() {
-
-        GameManager.getInstance()
-                .saveNow();
     }
 
     // ==========================================================

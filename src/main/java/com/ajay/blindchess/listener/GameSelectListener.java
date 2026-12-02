@@ -47,6 +47,9 @@ public class GameSelectListener extends ListenerAdapter {
 
         String gameId =
                 event.getValues().getFirst();
+        if (GameMenus.navigate(event, playerId, gameId)) {
+            return;
+        }
 
         GameSession game =
                 GameManager.getInstance()
@@ -89,27 +92,15 @@ public class GameSelectListener extends ListenerAdapter {
             return;
         }
 
-        MoveResult result =
-                MoveService.playMove(
-                        game,
-                        playerId,
-                        move
-                );
-
-        event.editMessage(
-                        result.message()
-                )
-                .setComponents()
-                .queue(message -> {
-
-                    if (!game.isActive()) {
-
-                        FinalBoardService.sendFinalBoard(
-                                event.getChannel(),
-                                event.getGuild(),
-                                game
-                        );
-                    }
-                });
+        GameMessage.deferEdit(event, hook -> {
+            MoveResult result = MoveService.playMove(game, playerId, move);
+            var response = GameMessage.from(result.message()).edit(hook);
+            if (result.gameFinished()) {
+                GameMessage.sendWithFinalBoard(response, () ->
+                        FinalBoardService.sendFinalBoard(event.getChannel(), event.getGuild(), game));
+            } else {
+                response.queue();
+            }
+        });
     }
 }

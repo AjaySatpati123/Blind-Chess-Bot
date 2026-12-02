@@ -3,14 +3,16 @@ package com.ajay.blindchess.listener;
 import com.ajay.blindchess.board.BoardRenderer;
 import com.ajay.blindchess.game.GameManager;
 import com.ajay.blindchess.game.GameSession;
+import com.ajay.blindchess.game.GameSession.BoardReveal;
+import com.github.bhlangonijr.chesslib.Board;
 
-import net.dv8tion.jda.api.components.actionrow.ActionRow;
-import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.InteractionHook;
 import net.dv8tion.jda.api.utils.FileUpload;
 
 import org.slf4j.Logger;
@@ -98,53 +100,10 @@ public class ShowBoardListener extends ListenerAdapter {
         // MULTIPLE ACTIVE GAMES
         // ======================================================
 
-        StringSelectMenu.Builder menu =
-                StringSelectMenu.create(
-                                "showboard:"
-                                        + playerId
-                        )
-                        .setPlaceholder(
-                                "Choose the game to reveal"
-                        );
-
-        int count = 0;
-
-        for (GameSession game : games) {
-
-            if (count >= 25) {
-                break;
-            }
-
-            String opponentId =
-                    game.isWhite(playerId)
-                            ? game.getBlackPlayerId()
-                            : game.getWhitePlayerId();
-
-            String colour =
-                    game.isWhite(playerId)
-                            ? "White"
-                            : "Black";
-
-            menu.addOption(
-                    "Game "
-                            + game.getShortGameId(),
-                    game.getGameId(),
-                    colour
-                            + " • vs player "
-                            + opponentId
-            );
-
-            count++;
-        }
-
         event.reply(
                         "👁️ Choose which game you want to reveal:"
                 )
-                .addComponents(
-                        ActionRow.of(
-                                menu.build()
-                        )
-                )
+                .addComponents(GameMenus.page(games, playerId, "showboard:" + playerId, "Choose the game to reveal", 0))
                 .setEphemeral(true)
                 .queue();
     }
@@ -198,6 +157,9 @@ public class ShowBoardListener extends ListenerAdapter {
         String gameId =
                 event.getValues()
                         .getFirst();
+        if (GameMenus.navigate(event, playerId, gameId)) {
+            return;
+        }
 
         GameSession game =
                 GameManager.getInstance()
@@ -267,272 +229,60 @@ public class ShowBoardListener extends ListenerAdapter {
     // SLASH COMMAND VERSION
     // ==========================================================
 
-    private void showBoard(
-            SlashCommandInteractionEvent event,
-            GameSession game,
-            String playerId
-    ) {
-
-        /*
-         * Acknowledge immediately.
-         *
-         * Member retrieval + SVG rendering can take some time.
-         */
-        event.deferReply(true)
-                .queue(hook -> {
-
-                    try {
-
-                        // ======================================
-                        // CREATE BOARD IMAGE
-                        // ======================================
-
-                        byte[] boardImage =
-                                createBoardImage(
-                                        event.getGuild(),
-                                        game,
-                                        playerId
-                                );
-
-                        // ======================================
-                        // RECORD REVEAL
-                        // ======================================
-
-                        game.recordShowBoard(
-                                playerId
-                        );
-
-                        // ======================================
-                        // SAVE REVEAL TO JSON
-                        // ======================================
-
-                        GameManager.getInstance()
-                                .saveNow();
-
-                        // ======================================
-                        // REVEAL COUNT
-                        // ======================================
-
-                        int count =
-                                getRevealCount(
-                                        game,
-                                        playerId
-                                );
-
-                        FileUpload file =
-                                FileUpload.fromData(
-                                        boardImage,
-                                        "board-"
-                                                + game.getShortGameId()
-                                                + ".png"
-                                );
-
-                        // ======================================
-                        // PRIVATE BOARD
-                        // ======================================
-
-                        hook.editOriginal(
-                                        "👁️ **Board Reveal**"
-                                                + " • Game **"
-                                                + game.getShortGameId()
-                                                + "**\n"
-                                                + "Reveal #"
-                                                + count
-                                                + "\n\n"
-                                                + "This board will disappear in **30 seconds**."
-                                )
-                                .setFiles(
-                                        file
-                                )
-                                .queue(
-                                        ignored -> {
-
-                                            hook.deleteOriginal()
-                                                    .queueAfter(
-                                                            30,
-                                                            TimeUnit.SECONDS
-                                                    );
-                                        },
-                                        error -> {
-
-                                            LOGGER.error(
-                                                    "Failed to display the /showboard image for Game {}.",
-                                                    game.getShortGameId(),
-                                                    error
-                                            );
-                                        }
-                                );
-
-                        // ======================================
-                        // PUBLIC NOTIFICATION
-                        // ======================================
-
-                        sendPublicRevealNotification(
-                                event.getChannel(),
-                                game,
-                                playerId,
-                                count
-                        );
-
-                    } catch (Exception e) {
-
-                        LOGGER.error(
-                                "Failed to render the /showboard image for Game {}.",
-                                game.getShortGameId(),
-                                e
-                        );
-
-                        hook.editOriginal(
-                                        "❌ Failed to render the board for Game **"
-                                                + game.getShortGameId()
-                                                + "**."
-                                )
-                                .queue();
-                    }
-                });
+    private void showBoard(SlashCommandInteractionEvent event, GameSession game, String playerId) {
+        event.deferReply(true).queue(hook ->
+                revealBoard(hook, event.getGuild(), event.getChannel(), game, playerId));
     }
 
-    // ==========================================================
-    // SHOW BOARD
-    // SELECT MENU VERSION
-    // ==========================================================
-
-    private void showBoard(
-            StringSelectInteractionEvent event,
-            GameSession game,
-            String playerId
-    ) {
-
-        /*
-         * The selector message is already ephemeral.
-         *
-         * Acknowledge first, then replace the selector
-         * with the board image.
-         */
-        event.deferEdit()
-                .queue(hook -> {
-
-                    try {
-
-                        // ======================================
-                        // CREATE BOARD IMAGE
-                        // ======================================
-
-                        byte[] boardImage =
-                                createBoardImage(
-                                        event.getGuild(),
-                                        game,
-                                        playerId
-                                );
-
-                        // ======================================
-                        // RECORD REVEAL
-                        // ======================================
-
-                        game.recordShowBoard(
-                                playerId
-                        );
-
-                        // ======================================
-                        // SAVE REVEAL TO JSON
-                        // ======================================
-
-                        GameManager.getInstance()
-                                .saveNow();
-
-                        // ======================================
-                        // REVEAL COUNT
-                        // ======================================
-
-                        int count =
-                                getRevealCount(
-                                        game,
-                                        playerId
-                                );
-
-                        FileUpload file =
-                                FileUpload.fromData(
-                                        boardImage,
-                                        "board-"
-                                                + game.getShortGameId()
-                                                + ".png"
-                                );
-
-                        // ======================================
-                        // PRIVATE BOARD
-                        // ======================================
-
-                        hook.editOriginal(
-                                        "👁️ **Board Reveal**"
-                                                + " • Game **"
-                                                + game.getShortGameId()
-                                                + "**\n"
-                                                + "Reveal #"
-                                                + count
-                                                + "\n\n"
-                                                + "This board will disappear in **30 seconds**."
-                                )
-                                .setFiles(
-                                        file
-                                )
-                                .setComponents()
-                                .queue(
-                                        ignored -> {
-
-                                            hook.deleteOriginal()
-                                                    .queueAfter(
-                                                            30,
-                                                            TimeUnit.SECONDS
-                                                    );
-                                        },
-                                        error -> {
-
-                                            LOGGER.error(
-                                                    "Failed to display the selected /showboard image for Game {}.",
-                                                    game.getShortGameId(),
-                                                    error
-                                            );
-                                        }
-                                );
-
-                        // ======================================
-                        // PUBLIC NOTIFICATION
-                        // ======================================
-
-                        sendPublicRevealNotification(
-                                event.getChannel(),
-                                game,
-                                playerId,
-                                count
-                        );
-
-                    } catch (Exception e) {
-
-                        LOGGER.error(
-                                "Failed to render the selected /showboard image for Game {}.",
-                                game.getShortGameId(),
-                                e
-                        );
-
-                        hook.editOriginal(
-                                        "❌ Failed to render the board for Game **"
-                                                + game.getShortGameId()
-                                                + "**."
-                                )
-                                .setComponents()
-                                .queue();
-                    }
-                });
+    private void showBoard(StringSelectInteractionEvent event, GameSession game, String playerId) {
+        event.deferEdit().queue(hook ->
+                revealBoard(hook, event.getGuild(), event.getChannel(), game, playerId));
     }
 
-    // ==========================================================
-    // CREATE BOARD IMAGE
-    // ==========================================================
+    private void revealBoard(
+            InteractionHook hook, Guild guild, MessageChannel channel, GameSession game, String playerId
+    ) {
+        BoardReveal reveal = game.captureBoardReveal();
+        if (reveal == null) {
+            hook.editOriginal("❌ This game has already finished.").setComponents().queue();
+            return;
+        }
+
+        byte[] boardImage;
+        try {
+            boardImage = createBoardImage(guild, game, playerId, reveal.board());
+        } catch (RuntimeException failure) {
+            LOGGER.error("Failed to render the /showboard image for Game {}.", game.getShortGameId(), failure);
+            hook.editOriginal("❌ Failed to render the board for Game **" + game.getShortGameId() + "**.")
+                    .setComponents()
+                    .queue();
+            return;
+        }
+
+        hook.editOriginal("👁️ **Board Reveal** • Game **" + game.getShortGameId()
+                        + "**\n\nThis board will disappear in **30 seconds**.")
+                .setComponents()
+                .setFiles(FileUpload.fromData(boardImage, "board-" + game.getShortGameId() + ".png"))
+                .queue(ignored -> {
+                    int count = game.recordShowBoard(playerId, reveal.ply());
+                    hook.deleteOriginal().queueAfter(30, TimeUnit.SECONDS);
+                    try {
+                        GameManager.getInstance().saveNow();
+                    } catch (RuntimeException failure) {
+                        LOGGER.error("Failed to save a delivered board reveal for Game {}.", game.getShortGameId(), failure);
+                    }
+                    sendPublicRevealNotification(channel, game, playerId, count);
+                }, failure -> {
+                    LOGGER.error("Failed to display the /showboard image for Game {}.", game.getShortGameId(), failure);
+                    hook.editOriginal("❌ Discord could not deliver the board image.").setComponents().queue();
+                });
+    }
 
     private byte[] createBoardImage(
             Guild guild,
             GameSession game,
-            String playerId
+            String playerId,
+            Board board
     ) {
 
         String whiteName =
@@ -611,7 +361,7 @@ public class ShowBoardListener extends ListenerAdapter {
                 );
 
         return BoardRenderer.renderBoard(
-                game.getBoard(),
+                board,
                 blackName,
                 whiteName,
                 whiteAtBottom
@@ -619,32 +369,11 @@ public class ShowBoardListener extends ListenerAdapter {
     }
 
     // ==========================================================
-    // GET REVEAL COUNT
-    // ==========================================================
-
-    private int getRevealCount(
-            GameSession game,
-            String playerId
-    ) {
-
-        if (game.isWhite(
-                playerId
-        )) {
-
-            return game
-                    .getWhiteShowBoardCount();
-        }
-
-        return game
-                .getBlackShowBoardCount();
-    }
-
-    // ==========================================================
     // PUBLIC REVEAL NOTIFICATION
     // ==========================================================
 
     private void sendPublicRevealNotification(
-            net.dv8tion.jda.api.entities.channel.middleman.MessageChannel channel,
+            MessageChannel channel,
             GameSession game,
             String playerId,
             int count

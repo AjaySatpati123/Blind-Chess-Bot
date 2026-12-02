@@ -8,12 +8,12 @@ import com.ajay.blindchess.game.PendingRequestManager.RequestType;
 
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
-import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.InteractionHook;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -103,66 +103,10 @@ public class CancelListener extends ListenerAdapter {
         // MULTIPLE ACTIVE GAMES
         // ======================================================
 
-        StringSelectMenu.Builder menu =
-                StringSelectMenu.create(
-                                "cancel-select:"
-                                        + playerId
-                        )
-                        .setPlaceholder(
-                                "Choose the game"
-                        );
-
-        int count = 0;
-
-        for (GameSession game : games) {
-
-            if (count >= 25) {
-                break;
-            }
-
-            String opponentId =
-                    getOpponentId(
-                            game,
-                            playerId
-                    );
-
-            String colour =
-                    game.isWhite(playerId)
-                            ? "White"
-                            : "Black";
-
-            String description =
-                    colour
-                            + " • Opponent: "
-                            + opponentId;
-
-            if (description.length() > 100) {
-
-                description =
-                        description.substring(
-                                0,
-                                100
-                        );
-            }
-
-            menu.addOption(
-                    "Game "
-                            + game.getShortGameId(),
-                    game.getGameId(),
-                    description
-            );
-
-            count++;
-        }
-
         event.reply(
                         "❌ Choose the game you want to request cancellation for:"
                 )
-                .addComponents(
-                        ActionRow.of(
-                                menu.build()
-                        )
-                )
+                .addComponents(GameMenus.page(games, playerId, "cancel-select:" + playerId, "Choose the game", 0))
                 .setEphemeral(true)
                 .queue();
     }
@@ -211,6 +155,9 @@ public class CancelListener extends ListenerAdapter {
         String gameId =
                 event.getValues()
                         .getFirst();
+        if (GameMenus.navigate(event, playerId, gameId)) {
+            return;
+        }
 
         GameSession game =
                 GameManager.getInstance()
@@ -500,37 +447,24 @@ public class CancelListener extends ListenerAdapter {
             return;
         }
 
-        // ======================================================
-        // CONSUME REQUEST
-        // ======================================================
+        GameMessage.deferEdit(event, hook -> respondToCancellation(hook, game, request, action));
+    }
 
-        request =
-                PendingRequestManager.consume(
-                        gameId,
-                        RequestType.CANCEL,
-                        requestId
-                );
-
-        if (request == null) {
-
-            event.editMessage(
-                            "⌛ This cancellation request has already been handled."
-                    )
-                    .setComponents()
+    private void respondToCancellation(
+            InteractionHook hook, GameSession game, PendingRequest request, String action
+    ) {
+        if (PendingRequestManager.consume(game.getGameId(), RequestType.CANCEL, request.requestId()) == null) {
+            hook.sendMessage("⌛ This cancellation request has already been handled.")
+                    .setEphemeral(true)
                     .queue();
-
             return;
         }
-
-        // ======================================================
-        // DECLINE CANCELLATION
-        // ======================================================
 
         if (action.equals(
                 "cancel-reject"
         )) {
 
-            event.editMessage(
+            hook.editOriginal(
                             "▶️ <@"
                                     + request.opponentId()
                                     + "> declined the cancellation request.\n"
@@ -543,10 +477,6 @@ public class CancelListener extends ListenerAdapter {
 
             return;
         }
-
-        // ======================================================
-        // ACCEPT CANCELLATION
-        // ======================================================
 
         boolean cancelled;
 
@@ -583,7 +513,7 @@ public class CancelListener extends ListenerAdapter {
                     game.getGameId()
             );
 
-            event.editMessage(
+            hook.editOriginal(
                             "❌ This game has already finished."
                     )
                     .setComponents()
@@ -615,7 +545,7 @@ public class CancelListener extends ListenerAdapter {
         // RESULT
         // ======================================================
 
-        event.editMessage(
+        GameMessage summary = GameMessage.from(
                         "❌ **Game "
                                 + game.getShortGameId()
                                 + " cancelled**\n\n"
@@ -633,9 +563,8 @@ public class CancelListener extends ListenerAdapter {
                                 + getRevealHistoryText(
                                 game
                         )
-                )
-                .setComponents()
-                .queue();
+        );
+        summary.edit(hook).queue();
     }
 
     // ==========================================================

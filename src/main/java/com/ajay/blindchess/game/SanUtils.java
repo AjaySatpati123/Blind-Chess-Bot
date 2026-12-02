@@ -43,6 +43,8 @@ public final class SanUtils {
                             + "[a-h][1-8](?:=[QRBN])?"
                             + ")[+#]?$"
             );
+    private static final Pattern CASTLING_PATTERN =
+            Pattern.compile("(?i)[O0]-[O0](?:-[O0])?[+#]?");
 
     // ==========================================================
     // DOES THIS LOOK LIKE A CHESS MOVE?
@@ -72,10 +74,7 @@ public final class SanUtils {
         }
 
         // Castling
-        if (move.equalsIgnoreCase("O-O")
-                || move.equalsIgnoreCase("0-0")
-                || move.equalsIgnoreCase("O-O-O")
-                || move.equalsIgnoreCase("0-0-0")) {
+        if (CASTLING_PATTERN.matcher(move).matches()) {
 
             return true;
         }
@@ -185,31 +184,8 @@ public final class SanUtils {
          * o-o-o
          * 0-0-0
          */
-        move =
-                move.replace(
-                        '0',
-                        'O'
-                );
-
-        if (move.equalsIgnoreCase(
-                "O-O"
-        )) {
-
-            candidates.add(
-                    "O-O"
-            );
-
-            return candidates;
-        }
-
-        if (move.equalsIgnoreCase(
-                "O-O-O"
-        )) {
-
-            candidates.add(
-                    "O-O-O"
-            );
-
+        if (CASTLING_PATTERN.matcher(move).matches()) {
+            candidates.add(move.toUpperCase(Locale.ROOT).replace('0', 'O'));
             return candidates;
         }
 

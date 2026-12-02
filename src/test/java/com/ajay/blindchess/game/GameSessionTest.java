@@ -1,10 +1,29 @@
 package com.ajay.blindchess.game;
 
+import com.github.bhlangonijr.chesslib.Piece;
+import com.github.bhlangonijr.chesslib.Square;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class GameSessionTest {
+
+    @Test
+    void shouldRecordThePositionThatWasCapturedBeforeAnotherMove() {
+        GameSession game = newGame();
+        GameSession.BoardReveal reveal = game.captureBoardReveal();
+
+        synchronized (game) {
+            assertTrue(game.getBoard().doMove("e4"));
+            game.addMove("e4");
+        }
+
+        assertEquals(Piece.WHITE_PAWN, reveal.board().getPiece(Square.E2));
+        assertEquals(Piece.NONE, reveal.board().getPiece(Square.E4));
+        assertEquals(0, game.getWhiteShowBoardCount(), "Capturing alone must not count as delivery");
+        assertEquals(1, game.recordShowBoard(WHITE, reveal.ply()));
+        assertTrue(game.getFormattedShowBoardHistory(WHITE).contains("Before the first move"));
+    }
 
     private static final String WHITE =
             "white";
